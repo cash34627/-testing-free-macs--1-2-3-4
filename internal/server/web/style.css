@@ -250,7 +250,8 @@ details { margin-bottom: 20px; }
 summary { padding: 0 14px 8px; font-weight: 600; }
 
 /* ---- progress ---- */
-.wait { text-align: center; padding-top: 7vh; }
+.wait { text-align: center; padding-top: 5vh; }
+.logo { width: 88px; height: 88px; }
 .wait .btn { margin-top: 18px; }
 .wait.wide > .card { max-width: 560px; margin: 18px auto 0; text-align: left; }
 .wait.wide > .soft { max-width: 60ch; margin-inline: auto; }

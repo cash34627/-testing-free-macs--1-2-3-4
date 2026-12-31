@@ -885,8 +885,30 @@ func (s *scanner) homebrew() {
 		for _, l := range links {
 			if linkTarget(l, s.p.Path) {
 				s.add(filepath.Dir(filepath.Dir(l)), CatOther, Certain, "Homebrew's record of installing the app", "")
+				s.brewed(filepath.Base(filepath.Dir(filepath.Dir(l))))
 			}
 		}
+	}
+}
+
+// brewed finds the installers of an app that Homebrew keeps after using them.
+func (s *scanner) brewed(cask string) {
+	kept := s.env.Lib("Caches", "Homebrew")
+	entries, _ := s.env.ReadDir(filepath.Join(kept, "Cask"))
+	for _, en := range entries {
+		if !strings.HasPrefix(en.Name(), cask+"--") {
+			continue
+		}
+		p := filepath.Join(kept, "Cask", en.Name())
+		if to, err := os.Readlink(p); err == nil {
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(p), to)
+			}
+			if filepath.Dir(to) == filepath.Join(kept, "downloads") && exists(to) {
+				s.add(to, CatCache, Certain, "The installer that Homebrew downloaded for the app", "")
+			}
+		}
+		s.add(p, CatCache, Certain, "The installer that Homebrew downloaded for the app", "")
 	}
 }
 

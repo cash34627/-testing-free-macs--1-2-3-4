@@ -25,12 +25,29 @@ func (s *Server) measured() *core.DiskMap {
 	return s.disk
 }
 
+// volume asks macOS about the disk, which takes a moment. While someone looks
+// around, the last answer will do, and keeps every number on screen in step.
+func (s *Server) volume(fresh bool) core.Volume {
+	s.mu.Lock()
+	v, known := s.vol, !s.volTime.IsZero() && time.Since(s.volTime) < 5*time.Minute
+	s.mu.Unlock()
+	if fresh || !known {
+		v = s.env.Volume()
+		s.mu.Lock()
+		s.vol, s.volTime = v, time.Now()
+		s.mu.Unlock()
+	}
+	if m := s.measured(); m != nil {
+		v = m.Complete(v)
+	}
+	return v
+}
+
 // diskNow gives the state of the startup disk with what is known so far.
 func (s *Server) diskNow(*http.Request) (any, error) {
-	d := diskState{Volume: s.env.Volume(), Home: s.env.Home, Root: s.env.Root, Hidden: []string{}}
+	d := diskState{Volume: s.volume(true), Home: s.env.Home, Root: s.env.Root, Hidden: []string{}}
 	if m := s.measured(); m != nil {
 		d.Shares, d.When = m.Shares(d.Volume), m.When
-		d.Spare = m.Spare(d.Volume)
 		for _, p := range m.Hidden {
 			d.Hidden = append(d.Hidden, s.env.Pretty(p))
 		}
@@ -87,11 +104,11 @@ func (s *Server) look(r *http.Request) (any, error) {
 	kind, isKind := strings.CutPrefix(req.Path, "kind:")
 	switch {
 	case isKind:
-		f = m.Largest(kind, s.env.Volume(), 200)
+		f = m.Largest(kind, s.volume(false), 200)
 	case req.Path == core.PlaceSystem:
-		f = core.LookSystem(s.env.Volume())
+		f = core.LookSystem(s.volume(false))
 	case req.Path == s.env.Root:
-		f, err = m.Whole(s.env.Volume())
+		f, err = m.Whole(s.volume(false))
 	default:
 		f, err = m.Look(req.Path)
 	}

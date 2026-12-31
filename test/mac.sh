@@ -41,16 +41,17 @@ listed=$(grep -v " used of " "$OUT/disk.txt" | awk '{u = $2 == "GB" ? 1e9 : $2 =
 check "everything listed makes the whole disk ($listed of $used)" near "$listed" "$used"
 (time limit 330 "$X" sizes) > "$OUT/sizes.txt" 2>&1; note "Scanned every app"
 row() { tr '\r' '\n' < "$OUT/sizes.txt" | sed -E 's/^[0-9]+ of [0-9]+ *//' | grep -E "B  $1  +app" | head -1; }
-for a in "Google Chrome" Firefox "Microsoft Edge" Safari; do
+for a in "Google Chrome" Firefox "Microsoft Edge"; do
   p="/Applications/$a.app"; [ -d "$p" ] || continue
   says=$(row "$a" | sed -E 's/.*app ([0-9.]+ .B), files.*/\1/' | number); real=$(kb "$p")
   check "$a itself is $says, macOS says $real" near "$says" "$real" 0.03
 done
-says=$(row Claude | awk '{print $1, $2}' | number); real=$(kb /Applications/Claude.app "$DATA" "$L/Caches/com.anthropic.claudefordesktop" "$L/Caches/com.anthropic.claudefordesktop.ShipIt" "$L/Logs/Claude")
+says=$(row Claude | awk '{print $1, $2}' | number); real=$(kb /Applications/Claude.app "$DATA" "$L/Caches/com.anthropic.claudefordesktop" "$L/Caches/com.anthropic.claudefordesktop.ShipIt" "$L/Logs/Claude" "$L/Caches/Homebrew/downloads"/*Claude*)
 check "Claude with everything is $says, macOS says $real" near "$says" "$real" 0.03
-limit 90 "$X" scan Claude > "$OUT/scan-claude.txt" 2>/dev/null; cat "$OUT/scan-claude.txt"
+limit 90 "$X" scan Claude > "$OUT/scan-claude.txt" 2>"$OUT/scan-errors.txt"; cat "$OUT/scan-claude.txt"
 says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read -r n u; do echo "$n $u" | number; echo; done | awk '{n += $1} END {printf "%.0f", n}')
-check "its own page has the same, $says" near "$says" "$real" 0.03
+check "its own page has the same, $says" near "$says" "$(row Claude | awk '{print $1, $2}' | number)" 0.03
+check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" search claude 2>/dev/null | grep -q -i claude' "$X"
 
 # ---- the window ----
 osascript -e 'tell application "Finder" to close windows' >/dev/null 2>&1

@@ -260,12 +260,20 @@ func TestBackgroundItemsAndLinks(t *testing.T) {
 	os.Symlink("/bin/sh", m.P("/usr/local/bin/other"))
 	os.MkdirAll(m.P("/opt/homebrew/Caskroom/relay/1.0"), 0o755)
 	os.Symlink(app, m.P("/opt/homebrew/Caskroom/relay/1.0/Relay.app"))
+	m.write(m.Lib("Caches/Homebrew/downloads/ab12--Relay.zip"), "x")
+	m.write(m.Lib("Caches/Homebrew/downloads/cd34--Other.zip"), "x")
+	os.MkdirAll(m.Lib("Caches/Homebrew/Cask"), 0o755)
+	os.Symlink("../downloads/ab12--Relay.zip", m.Lib("Caches/Homebrew/Cask/relay--1.0.zip"))
+	os.Symlink("../downloads/cd34--Other.zip", m.Lib("Caches/Homebrew/Cask/relay-pro--1.0.zip"))
 	fs := m.scan("Relay")
 	for _, p := range []string{"~/Library/LaunchAgents/odd-name.plist", "/Library/PrivilegedHelperTools/relayd",
-		"/Library/LaunchDaemons/com.acme.relay.daemon.plist", "/usr/local/bin/relay", "/opt/homebrew/Caskroom/relay"} {
+		"/Library/LaunchDaemons/com.acme.relay.daemon.plist", "/usr/local/bin/relay", "/opt/homebrew/Caskroom/relay",
+		"~/Library/Caches/Homebrew/downloads/ab12--Relay.zip", "~/Library/Caches/Homebrew/Cask/relay--1.0.zip"} {
 		want(t, fs, p, Certain)
 	}
 	absent(t, fs, "/usr/local/bin/other")
+	absent(t, fs, "~/Library/Caches/Homebrew/downloads/cd34--Other.zip")
+	absent(t, fs, "~/Library/Caches/Homebrew/Cask/relay-pro--1.0.zip")
 }
 
 func TestIPhoneAppsOnAppleSilicon(t *testing.T) {

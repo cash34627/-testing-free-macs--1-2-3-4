@@ -160,8 +160,7 @@ func command(env *core.Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		v := env.Volume()
-		v.Spare = m.Spare(v)
+		v := m.Complete(env.Volume())
 		f, err := m.Whole(v)
 		if err != nil {
 			return err
@@ -171,6 +170,7 @@ func command(env *core.Env, args []string) error {
 			fmt.Printf("%9s  %s\n", bytes(en.Size), en.Name)
 		}
 		fmt.Printf("%9s  smaller things\n%9s  cleared when needed\n%9s  free\n", bytes(f.Rest), bytes(v.Spare), bytes(v.Free))
+	case "scan", "remove":
 		c := env.Catalog()
 		var app *core.App
 		for _, a := range c.Apps {

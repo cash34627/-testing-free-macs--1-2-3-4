@@ -95,6 +95,7 @@ function icon(a, large) {
 const apple = (large) => h('span.icon.apple' + (large ? '.large' : ''), { 'aria-hidden': 'true' }, '\uF8FF');
 const LOCK = 'M6 9V6.5a4 4 0 0 1 8 0V9M5 9h10v8H5z';
 const lock = (why) => h('span.lock', { title: why, role: 'img', 'aria-label': 'Can’t be removed' }, glyph(LOCK));
+const logo = () => h('img.logo', { src: 'icon.png', alt: '' });
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // sheet shows a dialog and resolves to the chosen button's value, or null.
@@ -239,7 +240,7 @@ async function measureQuietly() {
 // ---------- the first scan ----------
 
 function renderWelcome() {
-  show(h('div.wait.wide', { id: 'welcome' }, h('h1', {}, 'Let Extirpate see everything first'),
+  show(h('div.wait.wide', { id: 'welcome' }, logo(), h('h1', {}, 'Let Extirpate see everything first'),
     h('p.soft', {}, 'macOS hides much of what apps store until you turn on Full Disk Access. Without it, sizes come out too low and files get left behind.'),
     h('div.buttons.center', {}, h('button.btn', { onclick: () => { scanAll(); renderFirst(); } }, 'Scan Without It'), h('button.btn.main', { onclick: () => go('access') }, 'Turn It On…'))));
 }
@@ -247,7 +248,7 @@ function renderWelcome() {
 let firstUpdate = null;
 function renderFirst() {
   const fill = h('i'), text = h('p', { role: 'status' }), now = h('p.soft'), sum = h('p.total.num'), top = h('div.card');
-  show(h('div.wait.wide', { id: 'first' }, h('h1', {}, 'Scanning every app on your Mac'),
+  show(h('div.wait.wide', { id: 'first' }, logo(), h('h1', {}, 'Scanning every app on your Mac'),
     h('p.soft', {}, 'This happens once and can take several minutes. Extirpate looks for everything each app has stored, wherever it is.'),
     h('div.track.long', {}, fill), text, now, sum, top,
     h('div.buttons.center', {}, h('button.btn', { onclick: () => { state.browsing = true; renderApps(); } }, 'Look Around Meanwhile'))));
@@ -375,10 +376,10 @@ const whereabouts = (a) => a.path.slice(0, a.path.lastIndexOf('/')).replace(stat
 
 function drawDisk() {
   const box = $('disk');
+  if (state.disk?.total) $('room').textContent = `${bytes(state.disk.free + (state.disk.spare ?? 0))} available`;
   if (!box) return;
   box.hidden = !state.disk?.total;
   if (box.hidden) return;
-  $('room').textContent = `${bytes(state.disk.free + (state.disk.spare ?? 0))} available`;
   const here = state.view === 'storage';
   const on = here && state.folder?.startsWith('kind:') ? state.folder.slice(5) : null;
   const choose = here ? (k) => openPlace(on === k ? state.disk.root : 'kind:' + k) : (k) => { state.folder = 'kind:' + k; go('storage'); };
@@ -1083,6 +1084,7 @@ setInterval(() => { if (!state.working && !state.job && !dialog.open) checkStatu
 (async () => {
   renderSidebar();
   renderApps();
+  api('disk').then((d) => { state.disk ??= d; drawDisk(); }).catch(() => {});
   try {
     const first = await checkStatus();
     [state.survey] = await Promise.all([api('survey'), loadApps()]);

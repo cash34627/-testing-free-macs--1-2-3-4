@@ -18,9 +18,11 @@ Choose **Extirpate > Uninstall Extirpate…** in the menu bar, or the same butto
 
 ## The first launch
 
-Extirpate scans every app on the Mac once. That can take several minutes, and you can use the app or quit meanwhile; it carries on where it stopped. The sizes are saved. Later launches scan only apps that are new, were updated, or were last scanned more than a day ago.
+Extirpate scans every app on the Mac once. That can take several minutes, and you can use the app or quit meanwhile; it carries on where it stopped. The sizes are saved. Later launches scan only apps that are new, were updated, or were last scanned more than an hour ago.
 
-An app's size is the app itself plus every file that would be selected if you uninstalled it. Files that only might belong to it aren't counted.
+An app's size is the app itself plus every file that would be selected if you uninstalled it. Files that only might belong to it aren't counted, but the list says how much that is. The list, the app's own page and Storage all use the same numbers.
+
+macOS itself and the apps that come with it are listed too, with a lock, because they take up space even though they can't be uninstalled.
 
 ## What a scan does
 
@@ -59,7 +61,9 @@ iCloud documents, synced folders and lines in your shell settings are listed but
 
 ## Storage
 
-Measures the whole startup disk: used, free, and what uses it. The map shows every folder by size; click to look inside. **Easy to clear** groups what can usually go, and ticks nothing for you.
+Measures the whole startup disk: used, free, and what uses it. The map shows every folder by size, with a glimpse of what is inside; click to go in. Click a color in the bar to list the largest things of that kind, wherever they are. An item that belongs to an app says which one.
+
+**macOS** is the system itself. **System data** is what macOS counts but shows to no app: snapshots, search indexes and other accounts. **Cleared when needed** is what macOS frees by itself, so it counts as available, as in Finder. **Easy to clear** groups what can usually go, and ticks nothing for you.
 
 Not removable there: macOS, the standard folders themselves, Keychains, Mail, Messages, photo and music libraries, anything an app keeps in your Library (uninstall the app instead), hidden folders other software relies on, and synced folders such as iCloud Drive, where deleting would reach your other devices.
 
@@ -89,4 +93,6 @@ Time Machine can keep deleted files in local copies for up to a day, so free spa
 
 ## Build
 
-`./build.sh` needs Go 1.27 or later. `go test ./...` runs the tests on any system, against a pretend Mac in a temporary folder.
+`./build.sh` needs Go 1.27 or later. `go test ./...` runs the tests on any system, against a pretend Mac in a temporary folder. `test/mac.sh` tries the finished app on a real Mac and compares its sizes with those of `du`; it removes apps, so only run it on a Mac made for testing. GitHub does that for every change, on macOS 26 and 15.
+
+The Apple logo marks macOS where it is listed, and belongs to Apple. Extirpate isn't made or endorsed by Apple.

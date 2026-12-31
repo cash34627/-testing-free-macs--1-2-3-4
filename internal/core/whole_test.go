@@ -24,15 +24,22 @@ func TestTheWholeDiskAddsUp(t *testing.T) {
 	big(m.P("/opt/homebrew/Cellar/x"), 5)
 	big(m.P("/private/var/db/x"), 3)
 	big(m.P("/Users/Shared/x"), 2)
+	assets := "/System/Volumes/Data/System/Library/AssetsV2/com_apple_MobileAsset_"
+	big(m.P(assets+"iOSSimulatorRuntime/x.asset/a"), 9)
+	big(m.P(assets+"UAF_Siri_Understanding/x.asset/a"), 4)
+	big(m.P(assets+"Font7/x.asset/a"), 3)
 	d, err := m.Measure(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, spare := range []int64{0, 10 * MB, 1000 * MB} {
 		v := Volume{Free: 100 * MB, System: 50 * MB, OS: "macOS 26.2", Spare: spare, Parts: map[string]int64{"System": 40 * MB, "VM": 10 * MB}}
-		v.Total = v.Free + v.System + d.Root.Size + 25*MB
-		v.Spare = d.Spare(v)
-		if want := min(spare, 25*MB); v.Spare != want {
+		v.Total = v.Free + v.System + d.Root.Size + 41*MB // 16 of which are downloads of macOS
+		v = d.Complete(v)
+		if v.Parts["Simulators"]>>20 != 9 || v.Parts["Intelligence"]>>20 != 4 || v.Parts["Downloads"]>>20 != 3 || v.Parts["VM"] != 10*MB {
+			t.Errorf("parts of macOS: %v", v.Parts)
+		}
+		if want := min(spare, 41*MB-(v.System-50*MB)); v.Spare != want {
 			t.Errorf("spare is %d, want %d", v.Spare, want)
 		}
 		used := v.Total - v.Free - v.Spare
@@ -57,13 +64,13 @@ func TestTheWholeDiskAddsUp(t *testing.T) {
 		if listed != whole.Size {
 			t.Errorf("entries make %d of %d", listed, whole.Size)
 		}
-		if en := names["macOS 26.2"]; en.Size != v.System || en.Why == "" || len(en.Kids) != 2 {
+		if en := names["macOS 26.2"]; en.Size != v.System || en.Why == "" || len(en.Kids) != 5 {
 			t.Errorf("macOS: %+v", en)
 		}
 		if home := names[filepath.Base(m.Home)]; home.Path != m.Home || home.Kind != KindMedia || names["Users"].Path != "" {
 			t.Errorf("home: %+v", home)
 		}
-		if spare == 0 && (names["System data"].Size != 25*MB || names["System data"].Why == "") {
+		if spare == 0 && (names["System data"].Size>>20 != 24 || names["System data"].Why == "") {
 			t.Errorf("system data: %+v", names["System data"])
 		}
 		for kind, n := range shares {

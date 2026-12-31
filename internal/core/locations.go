@@ -201,6 +201,11 @@ func (e *Env) Allowed(p string, ids []string) error {
 			return nil
 		}
 	}
+	for _, d := range []string{"Cask", "downloads"} { // installers that can be downloaded again
+		if parent == e.Lib("Caches", "Homebrew", d) && strings.Contains(base, "--") && (err != nil || !st.IsDir()) {
+			return nil
+		}
+	}
 	for _, d := range e.dotDirs() {
 		if parent == d {
 			if d == e.Home && !strings.HasPrefix(base, ".") {

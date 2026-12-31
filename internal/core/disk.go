@@ -110,8 +110,9 @@ type DiskMap struct {
 	Large  []string
 	When   time.Time
 
-	env *Env
-	mu  sync.Mutex
+	env    *Env
+	mu     sync.Mutex
+	assets map[string]int64 // parts of macOS among the files
 }
 
 // bundles are folders that Finder shows as a single file.
@@ -172,7 +173,11 @@ func (e *Env) Measure(ctx context.Context, tell func(files, bytes int64)) (*Disk
 		return nil, ctx.Err()
 	}
 	root.sum()
-	m := &DiskMap{Root: root, Hidden: w.hidden, Large: w.large, When: time.Now(), env: e}
+	assets := w.assets()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	m := &DiskMap{Root: root, assets: assets, Hidden: w.hidden, Large: w.large, When: time.Now(), env: e}
 	sort.Strings(m.Hidden)
 	return m, nil
 }
@@ -461,13 +466,59 @@ func (m *DiskMap) hidden(v Volume) (rest, spare int64) {
 	return rest - spare, spare
 }
 
-// Spare is the space that macOS clears by itself, as far as it isn't in files
-// that the map already counts.
-func (m *DiskMap) Spare(v Volume) int64 {
+// Complete adds to what macOS says about the disk what only measuring shows.
+func (m *DiskMap) Complete(v Volume) Volume {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, spare := m.hidden(v)
-	return spare
+	parts := map[string]int64{}
+	for k, n := range v.Parts {
+		parts[k] = n
+	}
+	for k, n := range m.assets {
+		parts[k] += n
+		v.System += n
+	}
+	v.Parts = parts
+	_, v.Spare = m.hidden(v)
+	return v
+}
+
+// assets measures what macOS downloads for itself. That is stored next to the
+// person's own files, in a folder that the usual paths don't lead to.
+func (w *walker) assets() map[string]int64 {
+	out := map[string]int64{}
+	dir := w.env.P("/System/Volumes/Data/System")
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return out
+	}
+	n := w.visit(dir, info, false)
+	if n == nil {
+		return out
+	}
+	out["Downloads"] = n.Size
+	for _, name := range []string{"Library", "AssetsV2"} {
+		i := slices.IndexFunc(n.Kids, func(k *Node) bool { return k.Name == name })
+		if i < 0 {
+			return out
+		}
+		n = n.Kids[i]
+	}
+	for _, k := range n.Kids {
+		part := ""
+		switch {
+		case strings.Contains(k.Name, "SimulatorRuntime"):
+			part = "Simulators"
+		case strings.Contains(k.Name, "_UAF_"), strings.Contains(k.Name, "Siri"), strings.Contains(k.Name, "Trial"), strings.Contains(k.Name, "Linguistic"),
+			strings.Contains(k.Name, "Speech"), strings.Contains(k.Name, "Voice"), strings.Contains(k.Name, "Generative"):
+			part = "Intelligence"
+		default:
+			continue
+		}
+		out[part] += k.Size
+		out["Downloads"] -= k.Size
+	}
+	return out
 }
 
 // system describes macOS itself, and what macOS counts but shows to nobody.
@@ -488,13 +539,19 @@ func (m *DiskMap) system(v Volume) (out []Entry) {
 
 func systemParts(v Volume) (out []Entry) {
 	about := map[string][2]string{
-		"System":   {"System files", "macOS runs from here, and nothing can change it"},
-		"Preboot":  {"Start-up files and Safari", "your Mac needs these to start"},
-		"VM":       {"Memory on disk", "macOS uses this when memory is full, and empties it by itself"},
-		"Recovery": {"Recovery", "repairs or reinstalls macOS when it can't start"},
-		"Update":   {"Software updates", "macOS keeps this while it updates"},
+		"System":       {"System files", "macOS runs from here, and nothing can change it"},
+		"Preboot":      {"Start-up files and Safari", "your Mac needs these to start"},
+		"VM":           {"Memory on disk", "macOS uses this when memory is full, and empties it by itself"},
+		"Recovery":     {"Recovery", "repairs or reinstalls macOS when it can't start"},
+		"Update":       {"Software updates", "macOS keeps this while it updates"},
+		"Downloads":    {"Fonts, wallpapers and other extras", "macOS downloads these when it needs them"},
+		"Intelligence": {"Siri, dictation and Apple Intelligence", "macOS downloads these when they are switched on in System Settings"},
+		"Simulators":   {"Simulators for Xcode", "remove these in Xcode, under Settings > Components"},
 	}
 	for role, n := range v.Parts {
+		if n < smallest {
+			continue
+		}
 		out = append(out, Entry{Path: PlaceSystem + role, Name: about[role][0], Size: n, Kind: KindSystem, Why: about[role][1]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
@@ -526,6 +583,12 @@ func (m *DiskMap) Whole(v Volume) (*Folder, error) {
 			break
 		}
 	}
+	f.Entries = slices.DeleteFunc(f.Entries, func(en Entry) bool {
+		if en.Size < smallest {
+			f.Rest += en.Size
+		}
+		return en.Size < smallest
+	})
 	f.Entries = append(f.Entries, m.system(v)...)
 	sort.SliceStable(f.Entries, func(i, j int) bool { return f.Entries[i].Size > f.Entries[j].Size })
 	f.Size = f.Rest

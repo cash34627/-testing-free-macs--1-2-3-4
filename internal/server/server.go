@@ -28,6 +28,9 @@ import (
 var web embed.FS
 
 type Server struct {
+	vol     core.Volume // under mu
+	volTime time.Time
+
 	env   *core.Env
 	token string
 	host  string
@@ -527,6 +530,7 @@ func (s *Server) exclusively(fn func() (*core.Record, error)) (any, error) {
 	}
 	s.mu.Lock()
 	s.moves++
+	s.volTime = time.Time{}
 	clear(s.reports) // other apps' scans may mention what is gone
 	for _, it := range r.Items {
 		if s.disk != nil {
