@@ -51,6 +51,8 @@ check "Claude with everything is $says, macOS says $real" near "$says" "$real" 0
 limit 90 "$X" scan Claude > "$OUT/scan-claude.txt" 2>"$OUT/scan-errors.txt"; cat "$OUT/scan-claude.txt"
 says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read -r n u; do echo "$n $u" | number; echo; done | awk '{n += $1} END {printf "%.0f", n}')
 check "its own page has the same, $says" near "$says" "$(row Claude | awk '{print $1, $2}' | number)" 0.03
+"$X" leftovers > "$OUT/leftovers.txt" 2>&1; cat "$OUT/leftovers.txt"
+check "nothing of macOS or Extirpate counts as left over" bash -c '! grep -E "com\.apple|org\.cups|xtirpate" "$0"' "$OUT/leftovers.txt"
 check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" search claude 2>/dev/null | grep -q -i claude' "$X"
 
 # ---- the window ----
@@ -64,7 +66,8 @@ at=$(limit 15 osascript -e 'tell application "System Events" to tell process "Ex
 x=$(echo "$at" | cut -d, -f1 | tr -d ' '); y=$(echo "$at" | cut -d, -f2 | tr -d ' ')
 click() { limit 10 cliclick "c:$((${x:-0} + $1)),$((${y:-30} + $2))" >> "$OUT/window.txt" 2>&1; sleep "${3:-2}"; }
 click 110 105 1; sleep 60; picture 3-storage
-limit 10 cliclick "m:$((${x:-0} + 600)),$((${y:-30} + 500))"; click 420 600 2; picture 4-inside
+click 890 560 2; picture 4-inside
+click 110 69 2; click 420 346 1; limit 10 cliclick t:mac >> "$OUT/window.txt" 2>&1; sleep 2; picture 4b-macos; click 110 105 2
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; picture 5-dark
 click 110 177 2; picture 6-settings
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1; sleep 1

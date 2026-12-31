@@ -524,6 +524,14 @@ func TestOrphans(t *testing.T) {
 	m.write(m.Lib("Preferences/com.acme.somethingelse.plist"), "x") // same developer
 	m.write(m.Lib("Preferences/org.gizmo.app.plist"), "x")          // installed elsewhere
 	m.write(m.Lib("Preferences/com.apple.dock.plist"), "x")
+	m.write(m.Lib("Preferences/org.cups.PrintingPrefs.plist"), "x") // macOS under other names
+	m.write(m.P("/Library/Preferences/org.cups.printers.plist"), "x")
+	m.write(m.Lib("WebKit/app.extirpate.Extirpate/x"), "x") // Extirpate itself
+	for _, p := range []string{m.P("/Library/Preferences/org.cups.printers.plist"), m.Lib("WebKit/app.extirpate.Extirpate")} {
+		if m.Allowed(p, []string{"com.acme.relay"}) == nil {
+			t.Error("may remove", p)
+		}
+	}
 	m.write(m.Lib("Application Support/My Research/x"), "x") // no identifier
 	m.write(m.Lib("LaunchAgents/net.live.agent.plist"), dict("Label", "a", "Program", app+"/Contents/MacOS/Relay"))
 	m.write(m.Lib("LaunchAgents/net.dead.agent.plist"), dict("Label", "b", "Program", "/nope/gone"))

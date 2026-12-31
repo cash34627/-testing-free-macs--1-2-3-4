@@ -158,6 +158,20 @@ func init() {
 	}
 }
 
+// partOfMac are parts of macOS that go by the names of the projects they come
+// from, and Extirpate itself, which has a way of its own to be uninstalled.
+var partOfMac = []string{"org.cups", "org.apache", "org.ntp", "org.net-snmp", "org.postfix", "org.openldap", "org.x.org", "com.openssh", "com.vix.cron",
+	"org.webkit", "org.isc", "org.freeradius", "org.swift.swiftpm", "app.extirpate"}
+
+func ofMac(ident string) bool {
+	for _, id := range partOfMac {
+		if ident == id || strings.HasPrefix(ident, id+".") {
+			return true
+		}
+	}
+	return false
+}
+
 // Allowed is the last line of defence. Every path passes through it directly
 // before being moved, both here and again inside the administrator helper, so
 // a mistake in matching cannot reach a folder that is not an app's to lose.
@@ -179,6 +193,9 @@ func (e *Env) Allowed(p string, ids []string) error {
 	kind, id := bestID(identity(base), ids)
 	if strings.Contains(base, "com.apple.") && !(kind != noMatch && strings.HasPrefix(strings.ToLower(id), "com.apple.")) {
 		return errors.New("belongs to macOS")
+	}
+	if kind == noMatch && ofMac(identity(base)) {
+		return errors.New("macOS or other software relies on it")
 	}
 	for _, d := range e.appDirs() {
 		if inside(p, d) && strings.HasSuffix(base, ".app") && strings.Count(strings.TrimPrefix(p, d+"/"), "/") < 3 {

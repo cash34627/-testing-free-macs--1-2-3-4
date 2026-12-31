@@ -62,7 +62,7 @@ func (e *Env) Orphans(c *Catalog) []Orphan {
 					break
 				}
 			}
-			if !reverseDNS.MatchString(ident) || sharedComponent(ident) || strings.HasPrefix(ident, "com.apple.") {
+			if !reverseDNS.MatchString(ident) || sharedComponent(ident) || ofMac(ident) || strings.HasPrefix(ident, "com.apple.") {
 				continue
 			}
 			if v := vendorOf(ident); v != "" && vendors[v] {
