@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -24,7 +24,7 @@ jobs:
           go-version-file: go.mod
       - run: ./build.sh
       - run: bash test/mac.sh dist/Extirpate.app
-        timeout-minutes: 14
+        timeout-minutes: 19
       - if: always()
         run: |
           cat results/summary.md >> "$GITHUB_STEP_SUMMARY" || true

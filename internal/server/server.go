@@ -263,7 +263,7 @@ func (s *Server) status(*http.Request) (any, error) {
 	s.trashed = trashed
 	s.mu.Unlock()
 	return map[string]any{"access": s.env.Access(), "settled": s.env.Settled(), "open": open, "version": core.Version,
-		"trashed": trashed, "vault": s.env.OldVault()}, nil
+		"trashed": trashed, "vault": s.env.OldVault(), "mac": s.env.Mac()}, nil
 }
 
 func (s *Server) openAccess() error {

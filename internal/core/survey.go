@@ -21,6 +21,8 @@ type Footprint struct {
 	Unsure   int64              `json:"unsure,omitempty"`
 	When     time.Time          `json:"when"`
 	Changed  time.Time          `json:"changed"` // the app, when it was scanned
+	// Own are the paths that were counted, besides the app.
+	Own []string `json:"own,omitempty"`
 }
 
 func (f *Footprint) Total() int64 { return f.App + f.Files }
@@ -38,6 +40,7 @@ func Sum(a *App, r *Report) *Footprint {
 		default:
 			f.Files += x.Size
 			f.Items++
+			f.Own = append(f.Own, x.Path)
 		}
 		f.Parts[x.Category] += x.Size
 	}
@@ -94,7 +97,7 @@ type Ledger struct {
 	mu sync.Mutex
 }
 
-const ledgerFormat = 1
+const ledgerFormat = 2 // 1 left out folders that hold an app of their own
 
 func (e *Env) ledgerFile() string { return filepath.Join(e.supportDir(), "sizes.json") }
 

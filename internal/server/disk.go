@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"extirpate/internal/core"
@@ -29,6 +30,7 @@ func (s *Server) diskNow(*http.Request) (any, error) {
 	d := diskState{Volume: s.env.Volume(), Home: s.env.Home, Root: s.env.Root, Hidden: []string{}}
 	if m := s.measured(); m != nil {
 		d.Shares, d.When = m.Shares(d.Volume), m.When
+		d.Spare = m.Spare(d.Volume)
 		for _, p := range m.Hidden {
 			d.Hidden = append(d.Hidden, s.env.Pretty(p))
 		}
@@ -81,7 +83,55 @@ func (s *Server) look(r *http.Request) (any, error) {
 	if m == nil {
 		return nil, errors.New("measure the disk first")
 	}
-	return m.Look(req.Path)
+	var f *core.Folder
+	kind, isKind := strings.CutPrefix(req.Path, "kind:")
+	switch {
+	case isKind:
+		f = m.Largest(kind, s.env.Volume(), 200)
+	case req.Path == core.PlaceSystem:
+		f = core.LookSystem(s.env.Volume())
+	case req.Path == s.env.Root:
+		f, err = m.Whole(s.env.Volume())
+	default:
+		f, err = m.Look(req.Path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.own(f.Entries)
+	return f, nil
+}
+
+// own says which app each entry belongs to, as far as the scans know.
+func (s *Server) own(entries []core.Entry) {
+	owners := map[string]*core.Owner{}
+	names := map[string]string{}
+	if c := s.current(); c != nil {
+		for _, a := range c.All() {
+			names[a.Path] = a.Name
+		}
+	}
+	for path, f := range s.ledger.All() {
+		if names[path] == "" {
+			continue
+		}
+		o := &core.Owner{Path: path, Name: names[path]}
+		owners[path] = o
+		for _, p := range f.Own {
+			owners[p] = o
+		}
+	}
+	for i := range entries {
+		for p := entries[i].Path; len(p) > 1; p = filepath.Dir(p) {
+			if o := owners[p]; o != nil {
+				entries[i].Owner = o
+				break
+			}
+			if !filepath.IsAbs(p) {
+				break
+			}
+		}
+	}
 }
 
 func (s *Server) cleanup(*http.Request) (any, error) {

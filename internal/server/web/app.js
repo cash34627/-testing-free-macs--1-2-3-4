@@ -91,6 +91,12 @@ function icon(a, large) {
   return img;
 }
 
+// macOS itself is marked with Apple's own sign, which its system font holds.
+const apple = (large) => h('span.icon.apple' + (large ? '.large' : ''), { 'aria-hidden': 'true' }, '\uF8FF');
+const LOCK = 'M6 9V6.5a4 4 0 0 1 8 0V9M5 9h10v8H5z';
+const lock = (why) => h('span.lock', { title: why, role: 'img', 'aria-label': 'Can’t be removed' }, glyph(LOCK));
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 // sheet shows a dialog and resolves to the chosen button's value, or null.
 function sheet(title, content, buttons) {
   return new Promise((resolve) => {
@@ -265,7 +271,7 @@ function renderFirst() {
   renderScanning();
 }
 
-const split = (a) => { const f = state.sizes[a.path]; return f.files ? `App ${bytes(f.app)} + its files ${bytes(f.files)}` : `App ${bytes(f.app)}`; };
+const split = (a) => { const f = state.sizes[a.path]; return (f.files ? `App ${bytes(f.app)} + its files ${bytes(f.files)}` : `App ${bytes(f.app)}`) + (f.unsure > 5e6 ? ` · ${bytes(f.unsure)} more may be its` : ''); };
 
 // ---------- apps ----------
 
@@ -274,16 +280,16 @@ const FILTER = {
   stale: ['Not opened in six months', isStale],
   intel: ['Made for Intel Macs', isIntel],
   stray: ['Outside Applications', (a) => a.stray],
-  system: ['Part of macOS', null],
+  system: ['Comes with your Mac', null],
   nested: ['Inside other apps', null],
 };
 const FIXED = {
-  system: 'These come with macOS and can’t be removed. macOS stores some of their data in places it doesn’t count here.',
+  system: null,
   nested: 'These belong to another app, or are on another disk. They go when you uninstall the app they came with.',
 };
 
 function visible() {
-  const q = state.query.trim().toLowerCase(), pool = FIXED[state.filter] ? state.apps.filter((a) => a[state.filter]) : mine().filter(FILTER[state.filter][1]);
+  const q = state.query.trim().toLowerCase(), pool = state.filter in FIXED ? state.apps.filter((a) => a[state.filter]) : mine().filter(FILTER[state.filter][1]);
   const rows = pool.filter((a) => !q || a.name.toLowerCase().includes(q) || a.bundleId.toLowerCase().includes(q));
   // While apps are being scanned their order stays put, so nothing jumps
   // from under the pointer.
@@ -308,21 +314,22 @@ function renderApps() {
     const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + a.name, onchange: () => { box.checked ? state.picked.add(a.path) : state.picked.delete(a.path); update(); } });
     const what = h('p'), size = h('b.num'), app = h('i.k-app'), files = h('i.k-data'), fixed = a.system || a.nested;
     const el = h('div.cell.app', { 'data-path': a.path }, !fixed && box, h(fixed ? 'div.open' : 'button.open', { onclick: fixed ? null : () => openApp(a), 'aria-label': fixed ? null : 'Open ' + a.name },
-      icon(a), h('span.name', {}, h('b', {}, a.name), what), h('span.meter', { 'aria-hidden': 'true' }, app, files), size, !fixed && h('span.chevron', { 'aria-hidden': 'true' }, '›')));
+      icon(a), h('span.name', {}, h('b', {}, a.name), what), h('span.meter', { 'aria-hidden': 'true' }, app, files), size, fixed ? lock(a.system ? 'Part of macOS' : 'Part of another app') : h('span.chevron', { 'aria-hidden': 'true' }, '›')));
     const set = (most) => {
       const f = state.sizes[a.path], n = full(a);
       box.checked = state.picked.has(a.path);
-      put(what, [n === null ? (v.running || state.survey.running ? 'Waiting to be scanned' : 'Not scanned yet') : split(a), a.nested ? place(a) : used(a), isIntel(a) && 'Intel', a.stray && 'Outside Applications'].filter(Boolean).join(' · '));
+      put(what, [n === null ? (v.running || state.survey.running ? 'Waiting to be scanned' : 'Not scanned yet') : split(a), a.nested ? whereabouts(a) : used(a), isIntel(a) && 'Intel', a.stray && 'Outside Applications'].filter(Boolean).join(' · '));
       put(size, n === null ? '–' : bytes(n));
-      app.style.width = (n === null ? 0 : 100 * f.app / most) + '%';
-      files.style.width = (n === null ? 0 : 100 * f.files / most) + '%';
+      const k = n === null ? 0 : 100 / Math.max(most, n);
+      app.style.width = k * (f?.app ?? 0) + '%';
+      files.style.width = k * (f?.files ?? 0) + '%';
     };
     return { el, set };
   };
   const update = appsUpdate = () => {
     const all = mine(), known = all.filter((a) => full(a) !== null), sum = (k) => known.reduce((n, a) => n + state.sizes[a.path][k], 0);
     put(lede, !known.length ? `${count(all.length, 'app')} found. Their sizes appear as they are scanned.` : `${count(all.length, 'app')} take up ${bytes(sum('app') + sum('files'))}: ${bytes(sum('app'))} for the apps themselves and ${bytes(sum('files'))} for files they keep elsewhere.` + (state.survey.partial ? ' Some files are hidden, so the real numbers are higher.' : ''));
-    const most = Math.max(1, ...known.map(full), ...state.apps.filter((a) => a.system).map((a) => full(a) ?? 0));
+    const most = Math.max(1, ...known.map(full));
     for (const el of rows.querySelectorAll('[data-path]')) made.get(el.dataset.path)?.set(most);
     const on = all.filter((a) => state.picked.has(a.path));
     float.hidden = !on.length;
@@ -330,31 +337,52 @@ function renderApps() {
     float.replaceChildren(h('span.num', {}, `${count(on.length, 'app')} · ${bytes(on.reduce((n, a) => n + (full(a) ?? 0), 0))}`),
       h('button.btn', { onclick: () => { state.picked.clear(); update(); } }, 'Clear'), h('button.btn.red', { onclick: () => scanPicked(on).catch((e) => problem('Could not scan', e)) }, 'Uninstall…'));
   };
+  // What can't be uninstalled is listed too, because it takes up space.
+  const built = (few) => {
+    const q = state.query.trim().toLowerCase(), d = state.disk;
+    const list = state.apps.filter((a) => a.system && (!q || a.name.toLowerCase().includes(q))).sort((a, b) => (full(b) ?? -1) - (full(a) ?? -1) || a.name.localeCompare(b.name));
+    const os = d?.system > 0 && (!q || 'macos'.includes(q)) && h('div.cell.app', {}, h('div.open', {}, apple(), h('span.name', {}, h('b', {}, d.os || 'macOS'), h('p', {}, 'Your Mac can’t run without it')),
+      h('span.meter', { 'aria-hidden': 'true' }, h('i.k-system')), h('b.num', {}, bytes(d.system)), lock('macOS itself')));
+    if (os) os.querySelector('.meter i').style.width = '100%';
+    if (!os && !list.length) return [];
+    for (const a of list) if (!made.has(a.path)) made.set(a.path, row(a));
+    const shown = few ? list.slice(0, 5) : list, slot = h('div', {});
+    slot.append(...section('Comes with your Mac', [os, shown.map((a) => made.get(a.path).el),
+      list.length > shown.length && h('div.cell', {}, h('button.text', { onclick: () => { slot.replaceWith(...built(false)); update(); } }, `Show ${list.length - shown.length} more`))], h('span.soft', {}, 'Can’t be uninstalled')));
+    return [slot];
+  };
   const fill = () => {
-    const list = visible(), q = state.query.trim();
+    const q = state.query.trim();
+    if (state.filter === 'system') { rows.replaceChildren(...built(false)); return update(); }
+    const list = visible();
     for (const a of list) if (!made.has(a.path)) made.set(a.path, row(a));
     rows.replaceChildren(...(FIXED[state.filter] ? [h('p.lede', {}, FIXED[state.filter])] : []), list.length ? h('div.card', {}, list.map((a) => made.get(a.path).el))
-      : h('div.card', {}, q ? cell(`No app matches “${q}”`, 'If you deleted it already, its files may still be here.', h('button.btn', { onclick: () => findDeleted(q) }, 'Look for Its Files')) : cell('No apps here', null)));
+      : h('div.card', {}, q ? cell(`No app matches “${q}”`, 'If you deleted it already, its files may still be here.', h('button.btn', { onclick: () => findDeleted(q) }, 'Look for Its Files')) : cell('No apps here', null)), ...(state.filter === 'all' ? built(!q) : []));
     update();
   };
   show([h('h1', {}, 'Apps'), lede, h('div.card.pad', { id: 'disk' }), notices(),
-    h('div.tools', {}, search, choose('Show', Object.entries(FILTER).map(([k, [t]]) => [k, t]), state.filter, (x) => { state.filter = x; }),
+    h('div.tools', { id: 'tools' }, search, choose('Show', Object.entries(FILTER).map(([k, [t]]) => [k, t]), state.filter, (x) => { state.filter = x; }),
       choose('Sort by', [['size', 'Largest first'], ['name', 'By name'], ['used', 'Longest unused first']], state.sort, (x) => { state.sort = x; })), rows], float);
   renderScanning();
   drawDisk();
-  if (!state.disk) api('disk').then((d) => { state.disk ??= d; drawDisk(); }).catch(() => {});
+  if (!state.disk) api('disk').then((d) => { state.disk ??= d; drawDisk(); if (rows.isConnected) fill(); }).catch(() => {});
   fill();
 }
 
 // put changes text only when it differs, which spares the page a redraw.
 const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-const place = (a) => a.path.slice(0, a.path.lastIndexOf('/')).replace(state.disk?.home ?? '\0', '~');
+const whereabouts = (a) => a.path.slice(0, a.path.lastIndexOf('/')).replace(state.disk?.home ?? '\0', '~');
 
 function drawDisk() {
   const box = $('disk');
   if (!box) return;
   box.hidden = !state.disk?.total;
-  if (!box.hidden) box.replaceChildren(...diskBar(state.disk, state.view !== 'storage'));
+  if (box.hidden) return;
+  $('room').textContent = `${bytes(state.disk.free + (state.disk.spare ?? 0))} available`;
+  const here = state.view === 'storage';
+  const on = here && state.folder?.startsWith('kind:') ? state.folder.slice(5) : null;
+  const choose = here ? (k) => openPlace(on === k ? state.disk.root : 'kind:' + k) : (k) => { state.folder = 'kind:' + k; go('storage'); };
+  box.replaceChildren(diskBar(state.disk, choose, on), ...(here ? [] : [h('div.more', {}, h('button.text', { onclick: () => go('storage') }, state.disk.shares ? 'Look Inside' : 'See What Uses It'))]));
 }
 
 // notices are apps thrown away in Finder, which leaves their files behind.
@@ -723,8 +751,10 @@ async function scanAgain(r) {
 
 function renderSettings() {
   const access = { on: 'On. Extirpate can see everything.', off: 'Off, or tied to an earlier version. macOS hides some files from Extirpate.', unknown: 'Nothing on this Mac could tell whether it is on.' }[state.status.access];
-  const v = state.survey;
-  show([h('h1', {}, 'Settings'), h('p.lede', {}, `Extirpate ${state.status.version ?? ''}`), h('div.card', {},
+  const v = state.survey, mac = state.status.mac, d = state.disk;
+  show([h('h1', {}, 'Settings'), h('p.lede', {}), h('div.card.about', {}, h('img', { src: 'icon.png', alt: '' }), h('div', {}, h('h2', {}, 'Extirpate'), h('p.soft', {}, `Version ${state.status.version ?? ''}`)),
+    h('div.this', {}, apple(), h('div', {}, h('b', {}, mac?.os || 'macOS'), h('p.soft', {}, [mac?.chip, d?.total && `${bytes(d.total)} disk`].filter(Boolean).join(' · ') || 'This Mac')))),
+  h('div.card', {},
     cell('Full Disk Access', access, h('button.btn', { onclick: () => go('access') }, state.status.access === 'on' ? 'Details…' : 'Fix This…')),
     cell('App sizes', v.finished ? `Every app was scanned on ${new Date(v.finished).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. New and changed apps are scanned by themselves.` : 'Not every app has been scanned yet.',
       h('button.btn', { onclick: () => { scanAll(true); toast('Scanning every app again. The sizes stay on screen meanwhile.'); } }, 'Scan All Again')),
@@ -761,22 +791,33 @@ async function renderAccess() {
 // ---------- storage ----------
 
 const KIND = {
-  apps: 'Apps', appdata: 'App data', documents: 'Documents', media: 'Photos, music and films', downloads: 'Downloads', clutter: 'Caches, logs and Trash', other: 'Other', system: 'macOS',
+  apps: 'Apps', appdata: 'App data', documents: 'Documents', media: 'Photos, music and films', downloads: 'Downloads', clutter: 'Caches, logs and Trash',
+  developer: 'Developer', other: 'Other files', system: 'macOS', hidden: 'System data',
+};
+const ABOUT = {
+  apps: 'The apps themselves.', appdata: 'What apps keep in your Library. Uninstall an app to remove what belongs to it.', documents: 'Files in your home folder, and those kept in iCloud and other synced folders.',
+  media: 'Your Movies, Music and Pictures folders.', downloads: 'What you downloaded.', clutter: 'Mostly things that are made again when needed.', developer: 'Xcode, simulators and command-line tools.',
+  other: 'Everything that fits nowhere else.', system: 'macOS itself and its working files. Your Mac needs all of it.', hidden: 'macOS counts this space but shows it to no app: snapshots, search indexes and other accounts.',
 };
 
-// diskBar draws the whole disk, used and free.
-function diskBar(d, link) {
-  const usedUp = d.total - d.free;
-  const parts = d.shares ? Object.keys(KIND).map((k) => [k, KIND[k], d.shares[k] ?? 0]) : [['system', 'macOS', d.system], ['other', 'Everything else', usedUp - d.system]];
-  const shown = [...parts.filter(([, , n]) => n > 0), ['free', 'Free', d.free]];
+// diskBar draws the whole disk, used and free. choose is called with a kind.
+function diskBar(d, choose, on) {
+  // Finder counts what macOS clears by itself as available, so this does too.
+  const spare = d.spare ?? 0, free = d.free + spare, known = d.shares ?? { system: d.system, other: d.total - free - d.system };
+  const shown = Object.keys(KIND).filter((k) => known[k] > 0).map((k) => [k, d.shares ? KIND[k] : k === 'system' ? 'macOS' : 'Everything else', known[k]]);
+  if (spare > 1e8) shown.push(['spare', 'Cleared when needed', spare]);
+  shown.push(['free', 'Free', d.free]);
+  const can = (k) => choose && d.shares && KIND[k];
+  const light = (k) => (e) => { for (const el of e.currentTarget.closest('.disk').querySelectorAll('[data-kind]')) el.classList.toggle('dim', !!k && el.dataset.kind !== k); };
   const bar = h('div.bar.tall', { role: 'img', 'aria-label': shown.map(([, name, n]) => `${name} ${bytes(n)}`).join(', ') }, shown.map(([k, name, n]) => {
-    const share = 100 * n / d.total, part = h('i.d-' + k, { onmousemove: (e) => hint(e, `${name}: ${bytes(n)}, ${Math.round(share)}%`), onmouseleave: () => { tip.hidden = true; } });
+    const share = 100 * n / d.total, part = h('i.d-' + k + (on && on !== k ? '.off' : ''), { 'data-kind': k, onclick: can(k) && (() => choose(k)), onmouseenter: light(k),
+      onmousemove: (e) => hint(e, `${name}: ${bytes(n)}, ${share < 1 ? 'less than 1' : Math.round(share)}%`), onmouseleave: (e) => { tip.hidden = true; light(null)(e); } });
     part.style.flex = `${n} 1 0`;
     return part;
   }));
-  return [h('div.sums', {}, h('p.total.num', {}, bytes(usedUp) + ' ', h('small.soft', {}, `used of ${bytes(d.total)}`)), h('p.total.num', {}, bytes(d.free) + ' ', h('small.soft', {}, 'free'))), bar,
-    h('div.legend', {}, shown.map(([k, name, n]) => h('span', {}, h('i.dot.d-' + k), name, h('span.soft.num', {}, bytes(n)))),
-      link && h('button.text', { onclick: () => go('storage') }, d.shares ? 'Look Inside' : 'See What Uses It'))];
+  return h('div.disk', {}, h('div.sums', {}, h('p.total.num', {}, bytes(d.total - free) + ' ', h('small.soft', {}, `used of ${bytes(d.total)}`)), h('p.total.num', {}, bytes(free) + ' ', h('small.soft', {}, 'available'))), bar,
+    h('div.legend', {}, shown.map(([k, name, n]) => h((can(k) ? 'button' : 'span') + '.key' + (on === k ? '.on' : ''), { 'data-kind': k, 'aria-pressed': can(k) ? String(on === k) : null, onclick: can(k) && (() => choose(k)), onmouseenter: light(k), onmouseleave: light(null) },
+      h('i.dot.d-' + k), h('span', {}, name), h('span.soft.num', {}, bytes(n))))));
 }
 
 async function renderStorage() {
@@ -798,14 +839,17 @@ async function measure() {
   } catch (e) { problem('Could not measure the disk', e); }
 }
 
+const openPlace = (path, from) => { const slot = $('inside'); return slot && browse(slot, path, from).catch((e) => tell('Could not open that', e.message)); };
+
 function storagePage() {
   const d = state.disk, inside = h('div', { id: 'inside' }), clear = h('div');
-  show([h('h1', {}, 'Storage'), h('p.lede', {}, 'Everything on your startup disk. Click a block to look inside it. What macOS and your apps need can’t be removed here.'),
-    h('div.card.pad', { id: 'disk' }, diskBar(d)), inside, clear,
-    d.hidden.length > 0 && h('p.note', { title: d.hidden.slice(0, 40).join('\n') }, `${count(d.hidden.length, 'folder')} could not be opened, because ${d.hidden.length === 1 ? 'it belongs' : 'they belong'} to macOS or another account. That space counts as Other.`),
-    d.snapshots > 0 && h('p.note', {}, `Time Machine keeps ${count(d.snapshots, 'recent copy', 'recent copies')} of this disk. Deleted files can stay in them for up to a day, so free space may grow a little later.`),
-    h('p.note', {}, h('button.text', { onclick: () => { state.disk = null; measure(); } }, 'Measure Again'))]);
-  browse(inside, state.folder ?? d.home).catch((e) => { inside.replaceChildren(h('p.warning', {}, e.message)); });
+  show([h('header.title', {}, h('div', {}, h('h1', {}, 'Storage'), h('p.lede', {}, 'Everything on your startup disk. Click a color or a block to look inside.')),
+    h('button.btn', { onclick: () => { state.disk = null; measure(); } }, 'Measure Again')),
+  h('div.card.pad', { id: 'disk' }), inside, clear,
+  d.hidden.length > 0 && h('p.note', { title: d.hidden.slice(0, 40).join('\n') }, `${count(d.hidden.length, 'folder')} could not be opened, because ${d.hidden.length === 1 ? 'it belongs' : 'they belong'} to macOS or another account. That space counts as System data.`),
+  d.snapshots > 0 && h('p.note', {}, `Time Machine keeps ${count(d.snapshots, 'recent copy', 'recent copies')} of this disk. Deleted files can stay in them for up to a day, so free space may grow a little later.`)]);
+  drawDisk();
+  browse(inside, state.folder ?? d.root).catch((e) => { inside.replaceChildren(h('p.warning', {}, e.message)); });
   easy(clear).catch(() => {});
 }
 
@@ -817,92 +861,147 @@ async function easy(slot) {
     h('span.num.soft', {}, bytes(g.size)), h('button.btn', { 'aria-label': 'Review ' + g.title, onclick: () => review({ key: 'clean:' + g.id, name: g.title, title: g.title, findings: g.items, files: true, back, intro: g.text + ' Nothing is ticked until you tick it.' }) }, 'Review')))));
 }
 
+const FOLDER = 'M2.5 5.5h5l1.6 2h8.4v8.5h-15z', FILE = 'M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15';
+
+// placeName is what the crumbs and the map call a folder.
+const placeName = (p) => (!p ? '' : p === state.disk.root ? 'Startup disk' : p === state.disk.home ? 'Home' : p.endsWith('/.Trash') ? 'Trash' : p.startsWith('kind:') ? KIND[p.slice(5)] : p === 'macos:' ? state.disk.os || 'macOS' : p.slice(p.lastIndexOf('/') + 1));
+
+const nameOf = (e) => (e.path?.startsWith('/') && ['Home', 'Trash'].includes(placeName(e.path)) ? placeName(e.path) : e.name);
+
 let latest = 0;
-async function browse(slot, path) {
-  const turn = ++latest;
+async function browse(slot, path, from) {
+  const turn = ++latest, root = state.disk.root;
   tip.hidden = true;
-  const f = await api('disk/look', { path }).catch((e) => { if (path === state.disk.home) throw e; return api('disk/look', { path: state.disk.home }); });
+  const f = await api('disk/look', { path }).catch((e) => { if (path === root) throw e; return api('disk/look', { path: root }); });
   if (turn !== latest || !slot.isConnected) return; // another folder was opened since
+  const before = state.folder;
   state.folder = f.path;
-  const open = (p) => browse(slot, p).catch((e) => tell('Could not open the folder', e.message));
-  const root = state.disk.root, rel = f.path === root ? [] : f.path.slice(root.length).split('/').filter(Boolean);
-  const crumbs = [h('button.text', { onclick: () => open(root) }, 'Startup disk'), ...rel.map((name, i) => {
-    const p = root.replace(/\/$/, '') + '/' + rel.slice(0, i + 1).join('/');
-    return [' › ', i === rel.length - 1 ? h('b', {}, name) : h('button.text', { onclick: () => open(p) }, name)];
-  })];
+  const kind = f.path.startsWith('kind:') && f.path.slice(5);
+  drawDisk();
+  const crumb = (p, last) => (last ? h('b', {}, placeName(p)) : h('button.text', { onclick: () => openPlace(p) }, placeName(p)));
+  const trail = [root];
+  if (kind || f.path === 'macos:') trail.push(f.path);
+  else if (f.path !== root) f.path.slice(root.length).split('/').filter(Boolean).reduce((at, name) => { const p = at.replace(/\/$/, '') + '/' + name; if (p + '/' !== state.disk.home.slice(0, p.length + 1)) trail.push(p); return p; }, root);
+  const up = trail.at(-2);
   const remove = async (e) => {
     try {
-      const { key, finding } = await api('disk/pick', { path: e.path }), gone = f.path.endsWith('/.Trash') || f.path.includes('/.Trash/');
-      if (!await sheet(gone ? `Delete “${e.name}” for good?` : `Move “${e.name}” to the Trash?`, `${bytes(finding.size)}, ${count(e.files, 'file')}, in ${f.display}.` + (gone ? ' This can’t be undone.' : ''), [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']])) return;
+      const { key, finding } = await api('disk/pick', { path: e.path }), gone = e.path.includes('/.Trash/');
+      if (!await sheet(gone ? `Delete “${e.name}” for good?` : `Move “${e.name}” to the Trash?`, `${bytes(finding.size)}, ${count(e.files, 'file')}. It is at ${finding.display}.` + (gone ? ' This can’t be undone.' : ''), [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']])) return;
       await deleted(await removal(gone ? 'Deleting' : 'Moving to the Trash', { key, paths: [e.path] }, { name: e.name }), () => go('storage'));
     } catch (err) { if (!slot.isConnected) await go('storage'); tell('Nothing changed', err.message); }
   };
-  const action = (e) => {
-    const a = e.app && mine().find((x) => x.path === e.path);
-    if (a) return h('button.btn', { 'aria-label': 'Uninstall ' + e.name, onclick: () => openApp(a) }, 'Uninstall…');
-    return !e.why && h('button.btn', { 'aria-label': 'Remove ' + e.name, onclick: () => remove(e) }, 'Remove…');
+  const row = (e) => {
+    const owner = e.owner && state.apps?.find((x) => x.path === e.owner.path), mineToo = owner && !owner.system && !owner.nested, real = e.path.startsWith('/');
+    const pic = e.kind === 'system' && !real ? apple() : owner && (e.app || e.why) ? icon(owner) : e.app ? icon({ path: e.path, name: e.name }) : h('span.icon.sheet.d-' + e.kind, { 'aria-hidden': 'true' }, glyph(e.open ? FOLDER : FILE));
+    const about = e.app && mineToo ? count(e.files, 'file') : owner && e.path !== owner.path ? `Belongs to ${owner.name}` : e.why ? sentence(e.why) : count(e.files, 'file');
+    const part = h('i.d-' + e.kind), what = h('p', {}, about);
+    part.style.width = Math.max(1, 100 * e.size / f.size) + '%';
+    return h('div.cell.item', {}, pic, h('div', {}, e.open ? h('button.text.path', { onclick: () => openPlace(e.path) }, nameOf(e)) : h('div.path', {}, nameOf(e)), what),
+      real && reveal(e.path), h('span.meter', { 'aria-hidden': 'true' }, part), h('b.num', {}, bytes(e.size)),
+      h('span.act', {}, mineToo && (e.app || e.why) ? h('button.btn', { 'aria-label': `Uninstall ${owner.name}`, onclick: () => openApp(owner) }, 'Uninstall…')
+        : e.why ? lock(sentence(e.why)) : h('button.btn', { 'aria-label': 'Remove ' + e.name, onclick: () => remove(e) }, 'Remove…')));
   };
-  const row = (e) => h('div.cell', {}, h('i.dot.d-' + e.kind), h('div', {}, e.open ? h('button.text.path', { onclick: () => open(e.path) }, e.name) : h('div.path', {}, e.name),
-    h('p', {}, e.why ? sentence(e.why) : count(e.files, 'file'))), reveal(e.path), h('span.num.soft', {}, bytes(e.size)), action(e));
   const list = h('div.card'), FEW = 12;
   const fill = (n) => list.replaceChildren(...f.entries.slice(0, n).map(row),
     ...(f.entries.length > n ? [h('div.cell', {}, h('button.text', { onclick: () => fill(300) }, `Show ${Math.min(f.entries.length, 300) - n} more`))] : []),
-    ...(f.rest > 0 && f.entries.length <= n ? [cell('Smaller files', 'Each under 1 MB', h('span.num.soft', {}, bytes(f.rest)))] : []),
-    ...(!f.entries.length && f.rest <= 0 ? [h('div.cell', {}, h('div', {}, 'Nothing larger than 1 MB is in here.'))] : []));
+    ...(f.rest > 1e5 && f.entries.length <= n ? [cell('Everything smaller', 'Too small to list one by one', h('b.num', {}, bytes(f.rest)), h('span.act'))] : []),
+    ...(!f.entries.length && f.rest <= 1e5 ? [h('div.cell', {}, h('div', {}, 'Nothing larger than 1 MB is in here.'))] : []));
   fill(FEW);
   // The map keeps its place on the page, so opening a folder moves nothing.
-  const [head, map] = slot.querySelector('.map') ? slot.children : [h('p.crumbs'), h('div.map', { role: 'group' })];
-  head.replaceChildren(h('span', {}, crumbs.flat()), h('b.num', {}, bytes(f.size)));
-  if (!map.isConnected) slot.replaceChildren(head, map, list); else slot.lastChild.replaceWith(list);
-  treemap(map, f, open);
+  const [head, map] = slot.querySelector('.map') ? slot.children : [h('div.crumbs'), h('div.map', { role: 'group' })];
+  head.replaceChildren(h('button.round', { disabled: !up, 'aria-label': 'Go up', title: up ? 'Back to ' + placeName(up) : null, onclick: () => openPlace(up) }, glyph('M12 4.5 6.5 10l5.5 5.5')),
+    h('span', {}, trail.map((p, i) => [i > 0 && ' › ', crumb(p, i === trail.length - 1)])), h('b.num', {}, bytes(f.size)));
+  const about = h('p.note', { id: 'about' }, kind ? ABOUT[kind] : f.path === 'macos:' ? ABOUT.system : 'Blocks are as large as what they hold. Those with a lock can’t be removed, because macOS or an app needs them.');
+  if (!map.isConnected) slot.replaceChildren(head, map, about, list);
+  else { slot.children[2].replaceWith(about); slot.children[3].replaceWith(list); }
+  treemap(map, f, from, before);
 }
 
-// treemap gives every item an area that matches its size.
-const maps = new ResizeObserver(([e]) => { if (e.target.draw && Math.abs(e.contentRect.width - e.target.wide) >= 1) e.target.draw(); });
-function treemap(map, f, open) {
-  const items = f.entries.slice(0, 60).filter((e) => e.size > 0), others = f.size - items.reduce((n, e) => n + e.size, 0);
-  if (others > 0) items.push({ name: 'Everything smaller', size: others, kind: 'free' });
-  items.sort((a, b) => b.size - a.size);
-  map.setAttribute('aria-label', 'Sizes in ' + f.display);
-  map.draw = () => {
-    const W = map.wide = map.clientWidth, H = map.clientHeight, sum = items.reduce((n, e) => n + e.size, 0), tiles = [];
-    if (!W || !H) return;
-    if (!sum) return map.replaceChildren(h('p.empty', {}, 'Nothing larger than 1 MB is in here.'));
-    let x = 0, y = 0, w = W, t = H, i = 0;
-    const scale = W * H / sum, worst = (row, all, side) => Math.max(side * side * row[0] / (all * all), all * all / (side * side * row.at(-1)));
-    while (i < items.length && w > .5 && t > .5) {
-      const side = Math.min(w, t), row = [];
-      let all = 0;
-      while (i + row.length < items.length) {
-        const next = items[i + row.length].size * scale;
-        if (row.length && worst([...row, next], all + next, side) > worst(row, all, side)) break;
-        row.push(next);
-        all += next;
-      }
-      const depth = all / side, wide = w >= t;
-      let at = 0;
-      for (const v of row) {
-        const e = items[i++], len = v / depth, [px, py, pw, ph] = wide ? [x, y + at, depth, len] : [x + at, y, len, depth];
-        at += len;
-        // Edges fall on whole pixels, so neighbours meet without gaps or overlap.
-        const l = Math.round(px), u = Math.round(py), pwide = Math.round(px + pw) - l, high = Math.round(py + ph) - u;
-        if (pwide < 3 || high < 3) continue;
-        const named = pwide > 64 && high > 38, tile = h((e.open ? 'button' : 'div') + '.d-' + e.kind + (named ? '.named' : ''), { 'aria-label': `${e.name}, ${bytes(e.size)}`, onclick: e.open && (() => open(e.path)) },
-          named && [h('b', {}, e.name), h('span.num', {}, bytes(e.size))]);
-        tile.tip = `${e.name}: ${bytes(e.size)}`;
-        Object.assign(tile.style, { left: l + 'px', top: u + 'px', width: pwide - 2 + 'px', height: high - 2 + 'px' });
-        tiles.push(tile);
-      }
-      if (wide) { x += depth; w -= depth; } else { y += depth; t -= depth; }
+// squares cuts a rectangle into pieces whose areas match the sizes, as close
+// to squares as possible. items are sorted, largest first.
+function squares(items, W, H) {
+  const sum = items.reduce((n, e) => n + e.size, 0), out = [];
+  if (!sum || W < 1 || H < 1) return out;
+  let x = 0, y = 0, w = W, t = H, i = 0;
+  const scale = W * H / sum, worst = (row, all, side) => Math.max(side * side * row[0] / (all * all), all * all / (side * side * row.at(-1)));
+  while (i < items.length && w > .5 && t > .5) {
+    const side = Math.min(w, t), row = [];
+    let all = 0;
+    while (i + row.length < items.length) {
+      const next = items[i + row.length].size * scale;
+      if (row.length && worst([...row, next], all + next, side) > worst(row, all, side)) break;
+      row.push(next);
+      all += next;
     }
-    map.replaceChildren(...tiles);
+    const depth = all / side, wide = w >= t;
+    let at = 0;
+    for (const v of row) {
+      const len = v / depth, [px, py, pw, ph] = wide ? [x, y + at, depth, len] : [x + at, y, len, depth];
+      at += len;
+      // Edges fall on whole pixels, so neighbours meet without gaps or overlap.
+      const l = Math.round(px), u = Math.round(py);
+      out.push([items[i++], l, u, Math.round(px + pw) - l, Math.round(py + ph) - u]);
+    }
+    if (wide) { x += depth; w -= depth; } else { y += depth; t -= depth; }
+  }
+  return out;
+}
+
+const place = (el, l, u, w, t) => { Object.assign(el.style, { left: l + 'px', top: u + 'px', width: w + 'px', height: t + 'px' }); return el; };
+
+// treemap gives every item an area that matches its size, with a glimpse of
+// what is inside. from is the block that was clicked to get here.
+const maps = new ResizeObserver(([e]) => { if (e.target.draw && (Math.abs(e.contentRect.width - e.target.wide) >= 1 || Math.abs(e.contentRect.height - e.target.high) >= 1)) e.target.draw(); });
+function treemap(map, f, from, before) {
+  const items = f.entries.slice(0, 60).filter((e) => e.size > 0), others = f.size - items.reduce((n, e) => n + e.size, 0);
+  if (others > 1e5) items.push({ name: 'Everything smaller', size: others, kind: 'free' });
+  items.sort((a, b) => b.size - a.size);
+  map.setAttribute('aria-label', 'Sizes in ' + placeName(f.path));
+  const layer = () => {
+    const W = map.wide = map.clientWidth, H = map.clientHeight, to = h('div.layer'), GAP = 3, HEAD = 27;
+    map.high = H;
+    if (!items.length) { to.append(h('p.empty', {}, 'Nothing larger than 1 MB is in here.')); return to; }
+    for (const [e, l, u, w, t] of squares(items, W + GAP, H + GAP)) {
+      const wide = w - GAP, high = t - GAP;
+      if (wide < 2 || high < 2) continue;
+      const named = wide > 58 && high > 24, tall = high > 44, name = nameOf(e);
+      const tile = place(h((e.open ? 'button' : 'div') + '.tile.d-' + e.kind, { 'data-path': e.path, 'aria-label': `${name}, ${bytes(e.size)}`, onclick: e.open && (() => openPlace(e.path, tile)) }), l, u, wide, high);
+      tile.tip = [`${name}: ${bytes(e.size)}`, e.owner && !e.app && `Belongs to ${e.owner.name}`].filter(Boolean).join('\n');
+      const inner = named && e.kids?.length > 0 && wide > 90 && high > 76;
+      if (named) tile.append(h('span.label' + (inner || !tall ? '.line' : ''), {}, h('b', {}, name), h('span.num', {}, bytes(e.size)), e.why && !e.owner && wide > 150 && lock('Can’t be removed')));
+      if (inner) {
+        const kids = [...e.kids], rest = e.size - kids.reduce((n, k) => n + k.size, 0), iw = wide - 10, ih = high - HEAD - 5;
+        if (rest > 0) kids.push({ size: rest, kind: e.kind, rest: true });
+        kids.sort((a, b) => b.size - a.size);
+        for (const [k, kl, ku, kw, kt] of squares(kids, iw + 2, ih + 2)) {
+          if (kw < 5 || kt < 5) continue;
+          const kid = place(h('span.kid.d-' + k.kind + (k.rest ? '.rest' : ''), {}, kw > 56 && kt > 22 && !k.rest && h('span', {}, k.name)), kl + 5, ku + HEAD, kw - 2, kt - 2);
+          if (!k.rest) kid.tip = `${k.name}: ${bytes(k.size)}\nin ${name}`;
+          tile.append(kid);
+        }
+      }
+      to.append(tile);
+    }
+    return to;
   };
-  map.draw();
+  map.draw = () => map.replaceChildren(layer());
+  const old = map.lastElementChild, box = map.getBoundingClientRect(), next = layer();
+  // Going in, the block grows into the map. Going out, the map shrinks into its block.
+  const inward = from?.isConnected ? from : null, outward = !inward && before && next.querySelector(`[data-path="${CSS.escape(before)}"]`);
+  if (!old || calm() || !(inward || outward)) map.replaceChildren(next);
+  else {
+    const spot = inward ? inward.getBoundingClientRect() : null;
+    if (inward) map.replaceChildren(old, next); else map.replaceChildren(next, old);
+    const r = spot ? [spot.left - box.left, spot.top - box.top, spot.width, spot.height] : ['left', 'top', 'width', 'height'].map((k) => parseFloat(outward.style[k]));
+    const small = { transform: `translate(${r[0]}px, ${r[1]}px) scale(${r[2] / box.width}, ${r[3] / box.height})`, opacity: 0 }, whole = { transform: 'none', opacity: 1 };
+    const moving = inward ? next : old, run = moving.animate(inward ? [small, whole] : [whole, small], { duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)', fill: 'both' });
+    run.onfinish = () => { run.cancel(); if (old.isConnected && next.isConnected) old.remove(); };
+  }
   if (map.watched) return;
   map.watched = true;
   maps.disconnect();
   maps.observe(map);
-  map.addEventListener('mousemove', (e) => { const tile = e.target.closest('.map > *'); if (tile?.tip) hint(e, tile.tip); else tip.hidden = true; });
+  map.addEventListener('mousemove', (e) => { const el = e.target.closest('.kid, .tile'), t = el?.tip ?? el?.closest('.tile')?.tip; if (t) hint(e, t); else tip.hidden = true; });
   map.addEventListener('mouseleave', () => { tip.hidden = true; });
 }
 

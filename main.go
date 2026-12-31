@@ -63,6 +63,12 @@ func helper(job, arg string) error {
 			fmt.Println(to)
 		}
 		return err
+	case "__available":
+		n, err := core.Available(arg)
+		if err == nil {
+			fmt.Println(n)
+		}
+		return err
 	case "__access":
 		fmt.Println(core.NewEnv().Access())
 		return nil
@@ -114,6 +120,7 @@ const usage = `Usage: extirpate [command]
 
   list                 installed apps
   sizes                scan every app and show how much each really takes up
+  disk                 what takes up space on this Mac, macOS itself included
   scan <app>           show what removing an app would take with it
   remove <app>         move an app and its files to the Trash (asks first)
   removed              apps that were removed
@@ -148,7 +155,22 @@ func command(env *core.Env, args []string) error {
 			fmt.Printf("%9s  %-34s app %s, files %s\n", bytes(f.Total()), names[f.Path], bytes(f.App), bytes(f.Files))
 		}
 		return err
-	case "scan", "remove":
+	case "disk":
+		m, err := env.Measure(context.Background(), nil)
+		if err != nil {
+			return err
+		}
+		v := env.Volume()
+		v.Spare = m.Spare(v)
+		f, err := m.Whole(v)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%9s  %s used of %s\n", bytes(v.Total-v.Free-v.Spare), v.OS, bytes(v.Total))
+		for _, en := range f.Entries {
+			fmt.Printf("%9s  %s\n", bytes(en.Size), en.Name)
+		}
+		fmt.Printf("%9s  smaller things\n%9s  cleared when needed\n%9s  free\n", bytes(f.Rest), bytes(v.Spare), bytes(v.Free))
 		c := env.Catalog()
 		var app *core.App
 		for _, a := range c.Apps {

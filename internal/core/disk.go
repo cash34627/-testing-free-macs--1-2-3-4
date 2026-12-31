@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,12 @@ type Volume struct {
 	Total  int64 `json:"total"`
 	Free   int64 `json:"free"`
 	System int64 `json:"system"` // macOS itself, on volumes nobody can write to
+	// Spare is what macOS frees by itself as soon as something needs it.
+	// Finder and System Settings count it as available.
+	Spare int64 `json:"spare"`
+	// Parts tells the pieces of System apart, by their role.
+	Parts map[string]int64 `json:"parts"`
+	OS    string           `json:"os"` // such as "macOS 26.2"
 	// Snapshots is how many copies of the disk Time Machine keeps on it. They
 	// hold on to deleted files until macOS needs the space, or for a day.
 	Snapshots int `json:"snapshots"`
@@ -31,9 +39,12 @@ func (e *Env) Volume() (v Volume) {
 	if !exists(data) {
 		data = e.Root
 	}
-	var st syscall.Statfs_t
-	if syscall.Statfs(data, &st) == nil {
-		v.Total, v.Free = int64(st.Blocks)*int64(st.Bsize), int64(st.Bavail)*int64(st.Bsize)
+	v.Total, v.Free = e.Space(data)
+	v.Parts, v.OS = map[string]int64{}, e.Mac().OS
+	if out, err := e.Run(e.Exe, "__available", e.Home); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil && n > v.Free && n < v.Total {
+			v.Spare = n - v.Free
+		}
 	}
 	if out, err := e.Run("/usr/bin/tmutil", "listlocalsnapshots", "/"); err == nil {
 		v.Snapshots = strings.Count(string(out), "com.apple.TimeMachine")
@@ -68,6 +79,7 @@ func (e *Env) Volume() (v Volume) {
 				switch role {
 				case "System", "Preboot", "Recovery", "VM", "Update":
 					v.System += vol.Used
+					v.Parts[role] += vol.Used
 				}
 			}
 		}
@@ -372,6 +384,22 @@ type Entry struct {
 	Kind  string    `json:"kind"`          // its share of the storage bar
 	App   bool      `json:"app,omitempty"` // to be uninstalled, not deleted
 	Why   string    `json:"why,omitempty"` // why it can't be removed here
+	// Owner is the app that this belongs to, if that is known.
+	Owner *Owner `json:"owner,omitempty"`
+	Kids  []Tile `json:"kids,omitempty"` // the largest things inside
+}
+
+// Owner names an app by its path.
+type Owner struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// Tile is a small preview of something inside an entry.
+type Tile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Kind string `json:"kind"`
 }
 
 type Folder struct {
@@ -382,6 +410,181 @@ type Folder struct {
 	Rest    int64   `json:"rest"` // files too small to list
 }
 
+// mainKind is the kind that takes up the most space in a folder.
+func (m *DiskMap) mainKind(p string, n *Node, mixed map[string]bool) string {
+	sums := map[string]int64{}
+	var add func(p string, n *Node)
+	add = func(p string, n *Node) {
+		if !mixed[p] {
+			sums[m.env.kindOf(p)] += n.Size
+			return
+		}
+		for _, k := range n.Kids {
+			add(filepath.Join(p, k.Name), k)
+		}
+	}
+	add(p, n)
+	best := m.env.kindOf(p)
+	for kind, size := range sums {
+		if size > sums[best] || size == sums[best] && kind < best {
+			best = kind
+		}
+	}
+	return best
+}
+
+func (m *DiskMap) entry(p string, n *Node, mixed map[string]bool) Entry {
+	en := Entry{Path: p, Name: n.Name, Size: n.Size, Files: n.Files, Open: n.Dir && len(n.Kids) > 0, Used: n.Used, Kind: m.mainKind(p, n, mixed), App: isApp(p)}
+	if err := m.env.Removable(p); err != nil {
+		en.Why = err.Error()
+	}
+	for i, k := range n.Kids {
+		if i == 14 {
+			break
+		}
+		en.Kids = append(en.Kids, Tile{Name: k.Name, Size: k.Size, Kind: m.mainKind(filepath.Join(p, k.Name), k, mixed)})
+	}
+	return en
+}
+
+// Places that only exist in Extirpate, for what has no folder on the map.
+const (
+	PlaceSystem = "macos:"
+	PlaceHidden = "hidden:"
+)
+
+// hidden is what macOS counts as used but shows to nobody, without the part
+// that it clears by itself when space is needed, which comes second.
+func (m *DiskMap) hidden(v Volume) (rest, spare int64) {
+	rest = max(0, v.Total-v.Free-v.System-m.Root.Size)
+	spare = min(max(0, v.Spare), rest)
+	return rest - spare, spare
+}
+
+// Spare is the space that macOS clears by itself, as far as it isn't in files
+// that the map already counts.
+func (m *DiskMap) Spare(v Volume) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, spare := m.hidden(v)
+	return spare
+}
+
+// system describes macOS itself, and what macOS counts but shows to nobody.
+func (m *DiskMap) system(v Volume) (out []Entry) {
+	if v.System > 0 {
+		en := Entry{Path: PlaceSystem, Name: v.OS, Size: v.System, Kind: KindSystem, Open: len(v.Parts) > 1, Why: "This is macOS itself"}
+		for _, x := range systemParts(v) {
+			en.Kids = append(en.Kids, Tile{Name: x.Name, Size: x.Size, Kind: KindSystem})
+		}
+		out = append(out, en)
+	}
+	if rest, _ := m.hidden(v); rest >= smallest {
+		out = append(out, Entry{Path: PlaceHidden, Name: "System data", Size: rest, Kind: KindHidden,
+			Why: "macOS counts this but shows it to no app: snapshots, search indexes and other accounts"})
+	}
+	return out
+}
+
+func systemParts(v Volume) (out []Entry) {
+	about := map[string][2]string{
+		"System":   {"System files", "macOS runs from here, and nothing can change it"},
+		"Preboot":  {"Start-up files and Safari", "your Mac needs these to start"},
+		"VM":       {"Memory on disk", "macOS uses this when memory is full, and empties it by itself"},
+		"Recovery": {"Recovery", "repairs or reinstalls macOS when it can't start"},
+		"Update":   {"Software updates", "macOS keeps this while it updates"},
+	}
+	for role, n := range v.Parts {
+		out = append(out, Entry{Path: PlaceSystem + role, Name: about[role][0], Size: n, Kind: KindSystem, Why: about[role][1]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Size > out[j].Size })
+	return out
+}
+
+func last[T any](s []T) T { return s[len(s)-1] }
+
+// Whole is Look for the disk itself, with everything that takes up space on
+// it, whether or not it has a place among the files.
+func (m *DiskMap) Whole(v Volume) (*Folder, error) {
+	f, err := m.Look(m.env.Root)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// The folder that only holds home folders says nothing by itself.
+	mixed, users := m.mixed(), m.env.P("/Users")
+	for i, en := range f.Entries {
+		if en.Path == users && en.Open {
+			n := last(m.find(users))
+			f.Entries = slices.Delete(f.Entries, i, i+1)
+			f.Rest += n.Size
+			for _, k := range n.Kids {
+				f.Entries = append(f.Entries, m.entry(filepath.Join(users, k.Name), k, mixed))
+				f.Rest -= k.Size
+			}
+			break
+		}
+	}
+	f.Entries = append(f.Entries, m.system(v)...)
+	sort.SliceStable(f.Entries, func(i, j int) bool { return f.Entries[i].Size > f.Entries[j].Size })
+	f.Size = f.Rest
+	for _, en := range f.Entries {
+		f.Size += en.Size
+	}
+	return f, nil
+}
+
+// LookSystem lists what macOS consists of.
+func LookSystem(v Volume) *Folder {
+	return &Folder{Path: PlaceSystem, Display: v.OS, Size: v.System, Entries: systemParts(v)}
+}
+
+// Largest lists the biggest things of one kind, wherever they are.
+func (m *DiskMap) Largest(kind string, v Volume, most int) *Folder {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.env
+	f := &Folder{Path: "kind:" + kind, Entries: []Entry{}}
+	// These only group things. What is in them is worth listing.
+	mixed, groups := m.mixed(), m.mixed()
+	for _, d := range append(e.appDirs(), e.Lib("Application Support"), e.Lib("Containers"), e.Lib("Group Containers"), e.Lib("Caches"), e.Lib("Logs"),
+		e.Lib("Developer"), e.Lib("Mobile Documents"), e.P("/Library/Caches"), e.P("/Library/Logs"), e.P("/Library/Developer"), e.P("/Users"), e.P("/private"), e.P("/private/var"),
+		e.P("/opt"), e.P("/usr"), e.trash(), filepath.Join(e.Home, "Documents"), filepath.Join(e.Home, "Desktop"), filepath.Join(e.Home, "Downloads"),
+		filepath.Join(e.Home, "Movies"), filepath.Join(e.Home, "Music"), filepath.Join(e.Home, "Pictures")) {
+		groups[d] = true
+	}
+	var add func(p string, n *Node)
+	add = func(p string, n *Node) {
+		if groups[p] {
+			for _, k := range n.Kids {
+				add(filepath.Join(p, k.Name), k)
+			}
+		} else if e.kindOf(p) == kind {
+			f.Entries = append(f.Entries, m.entry(p, n, mixed))
+		}
+	}
+	add(e.Root, m.Root)
+	if kind == KindSystem {
+		f.Entries = append(f.Entries, systemParts(v)...)
+	}
+	for _, en := range m.system(v) {
+		if kind == KindHidden && en.Kind == KindHidden {
+			f.Entries = append(f.Entries, en)
+		}
+	}
+	sort.SliceStable(f.Entries, func(i, j int) bool { return f.Entries[i].Size > f.Entries[j].Size })
+	f.Size = m.shares(v)[kind]
+	f.Rest = f.Size
+	if len(f.Entries) > most {
+		f.Entries = f.Entries[:most]
+	}
+	for _, en := range f.Entries {
+		f.Rest -= en.Size
+	}
+	return f
+}
+
 // Look lists what is in a folder on the map.
 func (m *DiskMap) Look(p string) (*Folder, error) {
 	m.mu.Lock()
@@ -390,16 +593,10 @@ func (m *DiskMap) Look(p string) (*Folder, error) {
 	if path == nil {
 		return nil, errors.New("that folder is not on the map")
 	}
-	n := path[len(path)-1]
+	n := last(path)
 	f := &Folder{Path: p, Display: m.env.Pretty(p), Size: n.Size, Rest: n.Size, Entries: []Entry{}}
 	for _, k := range n.Kids {
-		kp := filepath.Join(p, k.Name)
-		en := Entry{Path: kp, Name: k.Name, Size: k.Size, Files: k.Files, Open: k.Dir && len(k.Kids) > 0, Used: k.Used, Kind: m.env.kindOf(kp)}
-		en.App = isApp(kp)
-		if err := m.env.Removable(kp); err != nil {
-			en.Why = err.Error()
-		}
-		f.Entries = append(f.Entries, en)
+		f.Entries = append(f.Entries, m.entry(filepath.Join(p, k.Name), k, m.mixed()))
 		f.Rest -= k.Size
 	}
 	return f, nil
@@ -415,6 +612,8 @@ const (
 	KindClutter   = "clutter"
 	KindOther     = "other"
 	KindSystem    = "system"
+	KindDeveloper = "developer"
+	KindHidden    = "hidden"
 )
 
 func (e *Env) kindOf(p string) string {
@@ -429,6 +628,10 @@ func (e *Env) kindOf(p string) string {
 	switch {
 	case in(e.appDirs()...):
 		return KindApps
+	case in(e.Lib("Developer"), e.P("/Library/Developer"), e.P("/opt/homebrew"), e.P("/usr/local")):
+		return KindDeveloper
+	case in(e.P("/private"), e.P("/usr"), e.P("/bin"), e.P("/sbin"), e.P("/cores")):
+		return KindSystem
 	case in(e.Lib("Caches"), e.Lib("Logs"), filepath.Join(e.Home, ".Trash"), filepath.Join(e.Home, ".cache"), filepath.Join(e.Home, ".npm"),
 		e.P("/Library/Caches"), e.P("/Library/Logs"), e.userVault(), e.rootVault()):
 		return KindClutter
@@ -448,12 +651,21 @@ func (e *Env) kindOf(p string) string {
 
 // Shares adds the map up into the parts of the storage bar.
 func (m *DiskMap) Shares(v Volume) map[string]int64 {
-	e, out := m.env, map[string]int64{KindSystem: v.System}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Only folders that hold several kinds have to be opened up.
-	mixed := map[string]bool{e.Root: true, filepath.Dir(e.Home): true, e.Home: true, e.Lib(): true, e.P("/Library"): true,
-		e.Lib("Application Support"): true, e.supportDir(): true, e.P("/Library/Application Support"): true, filepath.Dir(e.rootVault()): true}
+	return m.shares(v)
+}
+
+// mixed are the folders that hold several kinds, and have to be opened up.
+func (m *DiskMap) mixed() map[string]bool {
+	e := m.env
+	return map[string]bool{e.Root: true, filepath.Dir(e.Home): true, e.Home: true, e.Lib(): true, e.P("/Library"): true,
+		e.Lib("Application Support"): true, e.supportDir(): true, e.P("/Library/Application Support"): true, filepath.Dir(e.rootVault()): true,
+		e.P("/opt"): true, e.P("/usr"): true}
+}
+
+func (m *DiskMap) shares(v Volume) map[string]int64 {
+	e, out, mixed := m.env, map[string]int64{KindSystem: v.System}, m.mixed()
 	var add func(p string, n *Node)
 	add = func(p string, n *Node) {
 		if !mixed[p] {
@@ -474,7 +686,7 @@ func (m *DiskMap) Shares(v Volume) map[string]int64 {
 		known += n
 	}
 	if rest := v.Total - v.Free - known; rest > 0 {
-		out[KindOther] += rest
+		out[KindHidden] += rest - min(max(0, v.Spare), rest)
 	}
 	return out
 }

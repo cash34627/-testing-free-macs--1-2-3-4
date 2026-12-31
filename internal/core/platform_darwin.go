@@ -82,6 +82,21 @@ func NativeIcon(path string) ([]byte, error) {
 	return out, nil
 }
 
+// Available is the free space of a disk as Finder and System Settings count
+// it: with what macOS would clear by itself.
+func Available(path string) (int64, error) {
+	if _, err := framework("Foundation"); err != nil {
+		return 0, err
+	}
+	key := nsString("NSURLVolumeAvailableCapacityForImportantUsageKey")
+	url := class("NSURL").Send(sel("fileURLWithPath:"), nsString(path))
+	var value objc.ID
+	if !objc.Send[bool](url, sel("getResourceValue:forKey:error:"), unsafe.Pointer(&value), key, uintptr(0)) || value == 0 {
+		return 0, errors.New("unknown")
+	}
+	return objc.Send[int64](value, sel("longLongValue")), nil
+}
+
 // OriginalPath finds the real place of an app that macOS runs from a hidden copy.
 func OriginalPath(app string) (string, error) {
 	lib, err := framework("Security")

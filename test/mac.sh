@@ -1,30 +1,85 @@
 #!/bin/bash
 # test/mac.sh EXTIRPATE.APP
-# Looks at the finished app on a real Mac with real apps. It changes the
-# account it runs in, so use it on a Mac made for testing.
+# Tries the finished app on a real Mac with real apps, and compares it with
+# what macOS says. It installs and removes apps and changes settings, so use
+# it only on a Mac made for testing.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); OUT=$HERE/../results; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
-: > "$OUT/summary.md"; START=$SECONDS
-line() { echo "[$((SECONDS - START))s] $1 $2"; echo "- $1 $2 ($((SECONDS - START))s)" >> "$OUT/summary.md"; }
+SUM=$OUT/summary.md; : > "$SUM"; START=$SECONDS; BAD=0
+L=$HOME/Library; X=/Applications/Extirpate.app/Contents/MacOS/extirpate
+note() { echo "[$((SECONDS - START))s] $*"; echo "- $* ($((SECONDS - START))s)" >> "$SUM"; }
+check() { local what=$1; shift; if "$@"; then note "ok: $what"; else note "FAILED: $what"; BAD=1; fi; }
 limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; } # limit SECONDS COMMAND...
-line i "macOS $(sw_vers -productVersion), $(uname -m), $(sysctl -n hw.ncpu) cores"
-{ csrutil status; mdutil -s /; df -h; } > "$OUT/system.txt" 2>&1
-limit 20 diskutil apfs list > "$OUT/apfs.txt" 2>&1
-sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" 'select service, client, auth_value from access' > "$OUT/tcc.txt" 2>&1
-sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" 'select service, client, auth_value from access' > "$OUT/tcc-user.txt" 2>&1
-HOMEBREW_NO_AUTO_UPDATE=1 limit 240 brew install --cask claude > "$OUT/brew.txt" 2>&1; line i "Claude is $([ -d /Applications/Claude.app ] && echo there || echo missing)"
+picture() { screencapture -x "$OUT/$1.png"; }
+kb() { du -sk "$@" 2>/dev/null | awk '{n += $1} END {print n * 1024}'; }
+near() { awk -v a="$1" -v b="$2" -v slack="${3:-0.01}" 'BEGIN {d = a - b; if (d < 0) d = -d; m = b * slack; if (m < 2e6) m = 2e6; exit !(a > 0 && d <= m)}'; } # near A B [PART]
+number() { awk '{u = $2 == "GB" ? 1e9 : $2 == "MB" ? 1e6 : 1e3; printf "%.0f", $1 * u}'; } # number: "1.2 GB" as bytes
+
+note "macOS $(sw_vers -productVersion), $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
+HOMEBREW_NO_AUTO_UPDATE=1 limit 240 brew install --cask claude > "$OUT/brew.txt" 2>&1
 HOMEBREW_NO_AUTO_UPDATE=1 limit 120 brew install cliclick >> "$OUT/brew.txt" 2>&1
-ls -la /Applications "$HOME/Library/Application Support" "$HOME/Library/Containers" "/Library/Application Support" > "$OUT/places.txt" 2>&1
-if [ -d /Applications/Claude.app ]; then
-  open -g -a Claude; sleep 20; screencapture -x "$OUT/0-claude.png"
-  find "$HOME/Library/Application Support/Claude" 2>/dev/null | head -200 > "$OUT/claude-files.txt"
-  pkill -x Claude; sleep 2
-fi
-ditto "$1" /Applications/Extirpate.app; X=/Applications/Extirpate.app/Contents/MacOS/extirpate
-(time limit 300 "$X" sizes) > "$OUT/sizes.txt" 2>&1; line i "Scanned every app"
-for a in Claude Xcode "Google Chrome" Safari; do echo "== $a"; limit 90 "$X" scan "$a" < /dev/null; done > "$OUT/scans.txt" 2>&1; line i "Scanned four one by one"
-open /Applications/Extirpate.app; for n in 1 2 3 4 5; do sleep 10; screencapture -x "$OUT/$n-window.png"; done; line i "Took pictures"
-{ limit 10 cliclick p:.; limit 15 osascript -e 'tell application "System Events" to tell process "Extirpate" to get {position, size} of window 1'; } > "$OUT/clicks.txt" 2>&1
-cp "$HOME/Library/Application Support/Extirpate/sizes.json" "$OUT/" 2>/dev/null
-cp "$HOME/Library/Logs/DiagnosticReports"/*xtirpate* "$OUT/" 2>/dev/null
-line i "Finished"
+check "Claude is installed" test -d /Applications/Claude.app
+open -g -a Claude; sleep 12; pkill -x Claude; sleep 2 # so that it makes its real files
+# What its virtual machine and its second app of the same name take up.
+DATA="$L/Application Support/Claude"
+mkdir -p "$DATA/vm_bundles/claudevm.bundle" "$DATA/claude-code/2.1.0"
+dd if=/dev/urandom of="$DATA/vm_bundles/claudevm.bundle/rootfs.img" bs=1m count=3000 2>/dev/null
+mkdir -p "$DATA/claude-code/2.1.0/claude.app/Contents/MacOS"
+cp /bin/ls "$DATA/claude-code/2.1.0/claude.app/Contents/MacOS/claude"
+defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleIdentifier com.anthropic.claude-code
+defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleName Claude
+defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleExecutable claude
+mdimport "$DATA/claude-code/2.1.0/claude.app" 2>/dev/null
+find "$L" -iname '*claude*' -not -path "$DATA/*" 2>/dev/null > "$OUT/claude-files.txt"
+ditto "$1" /Applications/Extirpate.app
+
+# ---- sizes ----
+limit 60 "$X" disk > "$OUT/disk.txt" 2>&1; cat "$OUT/disk.txt"
+check "macOS itself is listed" grep -q "macOS $(sw_vers -productVersion)$" "$OUT/disk.txt"
+used=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerSize raw - ); free=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerFree raw -)
+listed=$(grep -v " used of " "$OUT/disk.txt" | awk '{u = $2 == "GB" ? 1e9 : $2 == "MB" ? 1e6 : 1e3; n += $1 * u} END {printf "%.0f", n}')
+check "everything listed makes the whole disk ($listed of $used)" near "$listed" "$used"
+(time limit 330 "$X" sizes) > "$OUT/sizes.txt" 2>&1; note "Scanned every app"
+row() { tr '\r' '\n' < "$OUT/sizes.txt" | sed -E 's/^[0-9]+ of [0-9]+ *//' | grep -E "B  $1  +app" | head -1; }
+for a in "Google Chrome" Firefox "Microsoft Edge" Safari; do
+  p="/Applications/$a.app"; [ -d "$p" ] || continue
+  says=$(row "$a" | sed -E 's/.*app ([0-9.]+ .B), files.*/\1/' | number); real=$(kb "$p")
+  check "$a itself is $says, macOS says $real" near "$says" "$real" 0.03
+done
+says=$(row Claude | awk '{print $1, $2}' | number); real=$(kb /Applications/Claude.app "$DATA" "$L/Caches/com.anthropic.claudefordesktop" "$L/Caches/com.anthropic.claudefordesktop.ShipIt" "$L/Logs/Claude")
+check "Claude with everything is $says, macOS says $real" near "$says" "$real" 0.03
+limit 90 "$X" scan Claude > "$OUT/scan-claude.txt" 2>/dev/null; cat "$OUT/scan-claude.txt"
+says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read -r n u; do echo "$n $u" | number; echo; done | awk '{n += $1} END {printf "%.0f", n}')
+check "its own page has the same, $says" near "$says" "$real" 0.03
+
+# ---- the window ----
+osascript -e 'tell application "Finder" to close windows' >/dev/null 2>&1
+open /Applications/Extirpate.app; sleep 8; picture 1-first
+SIZES="$L/Application Support/Extirpate/sizes.json"
+for i in $(seq 1 60); do grep -q '"finished":"20' "$SIZES" 2>/dev/null && break; sleep 5; done
+check "the first scan ends" grep -q '"finished":"20' "$SIZES"
+sleep 3; picture 2-apps
+at=$(limit 15 osascript -e 'tell application "System Events" to tell process "Extirpate" to get position of window 1' 2>"$OUT/window.txt"); echo "$at" >> "$OUT/window.txt"
+x=$(echo "$at" | cut -d, -f1 | tr -d ' '); y=$(echo "$at" | cut -d, -f2 | tr -d ' ')
+click() { limit 10 cliclick "c:$((${x:-0} + $1)),$((${y:-30} + $2))" >> "$OUT/window.txt" 2>&1; sleep "${3:-2}"; }
+click 110 105 1; sleep 60; picture 3-storage
+limit 10 cliclick "m:$((${x:-0} + 600)),$((${y:-30} + 500))"; click 420 600 2; picture 4-inside
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; picture 5-dark
+click 110 177 2; picture 6-settings
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1; sleep 1
+click 110 141 4; picture 7-leftovers
+check "it is still running" pgrep -x extirpate
+pkill -x extirpate; sleep 1
+
+# ---- removing for real ----
+yes | limit 200 "$X" remove Claude > "$OUT/remove.txt" 2>&1; tail -40 "$OUT/remove.txt"
+check "the app is gone" test ! -e /Applications/Claude.app
+check "its data is gone" test ! -e "$DATA"
+check "the app is in the Trash" test -d "$HOME/.Trash/Claude.app"
+find "$L" /Library /opt/homebrew/Caskroom -iname '*claude*' -not -path '*/.Trash/*' -not -path '*/Extirpate/*' 2>/dev/null > "$OUT/claude-left.txt"; cat "$OUT/claude-left.txt"
+check "nothing named after it is left" test ! -s "$OUT/claude-left.txt"
+yes | limit 60 "$X" uninstall-extirpate > "$OUT/self.txt" 2>&1; sleep 3
+find /Applications "$L" /Library -iname '*xtirpate*' 2>/dev/null > "$OUT/self-left.txt"; cat "$OUT/self.txt" "$OUT/self-left.txt"
+check "Extirpate removes itself" test ! -s "$OUT/self-left.txt"
+cp "$L/Logs/DiagnosticReports"/*xtirpate* "$OUT/" 2>/dev/null && check "no crashes" false
+exit $BAD

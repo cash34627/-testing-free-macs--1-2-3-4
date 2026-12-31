@@ -14,4 +14,5 @@ func systemProtected(string) bool         { return false }
 func PoliteQuit(int) error                { return errMac }
 func NativeIcon(string) ([]byte, error)   { return nil, errMac }
 func TrashItem(string) (string, error)    { return "", errMac }
+func Available(string) (int64, error)     { return 0, errMac }
 func OriginalPath(string) (string, error) { return "", errMac }

@@ -19,7 +19,7 @@ import (
 const (
 	AppName  = "Extirpate"
 	BundleID = "app.extirpate.Extirpate"
-	Version  = "4.0.0"
+	Version  = "5.0.0"
 )
 
 // Env is everything the engine knows about the machine. Root is "/" in
@@ -45,7 +45,12 @@ type Env struct {
 	Elevate func(p RootPlan) (RootResult, error)
 	// Trash asks macOS to move something to the Trash, which also lets Finder
 	// put it back. It returns the new place. Without it, files are renamed.
-	Trash func(path string) (string, error)
+	Trash   func(path string) (string, error)
+	macOnce sync.Once
+	mac     Mac
+
+	// Space gives the size of a disk and what is free on it.
+	Space func(path string) (total, free int64)
 	// Detach starts a process that outlives this one.
 	Detach func(cmd *exec.Cmd) error
 
@@ -77,6 +82,13 @@ func NewEnv() *Env {
 	}
 	e.Detach = func(cmd *exec.Cmd) error { return cmd.Start() }
 	e.Kill = syscall.Kill
+	e.Space = func(p string) (int64, int64) {
+		var st syscall.Statfs_t
+		if syscall.Statfs(p, &st) != nil {
+			return 0, 0
+		}
+		return int64(st.Blocks) * int64(st.Bsize), int64(st.Bavail) * int64(st.Bsize)
+	}
 	e.Elevate = e.elevateWithPassword
 	return e
 }

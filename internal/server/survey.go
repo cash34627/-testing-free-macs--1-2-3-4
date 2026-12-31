@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	surveyAge = 24 * time.Hour   // after this, an app is scanned again
+	surveyAge = time.Hour        // after this, an app is scanned again
 	reportAge = 30 * time.Minute // until then, a scan can be shown as it is
 )
 
@@ -36,6 +36,11 @@ type surveyAnswer struct {
 
 func (s *Server) surveyState() surveyAnswer {
 	out := surveyAnswer{Now: []string{}, Sizes: s.ledger.All()}
+	for p, f := range out.Sizes {
+		short := *f
+		short.Own = nil // nobody needs those on screen
+		out.Sizes[p] = &short
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.run; r != nil {
