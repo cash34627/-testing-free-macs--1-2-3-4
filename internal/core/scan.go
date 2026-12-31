@@ -155,11 +155,23 @@ func (c *Catalog) rivals(p *Profile) []*App {
 	}
 	for _, b := range c.Others {
 		// A copy on a disk image or in Downloads is not a second installation.
-		if b.BundleID != p.BundleID {
+		if b.BundleID != p.BundleID && !p.houses(b) {
 			out = append(out, b)
 		}
 	}
 	return out
+}
+
+// houses reports whether an app lives in a folder of p's own. Several apps
+// download a second app into their data, and often under the same name; that
+// one is a part, and must not cast doubt on the folder it is in.
+func (p *Profile) houses(b *App) bool {
+	for d := filepath.Dir(b.Path); len(d) > 1; d = filepath.Dir(d) {
+		if d == p.Path || p.named(filepath.Base(d)) {
+			return true
+		}
+	}
+	return false
 }
 
 type scanner struct {

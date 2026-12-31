@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -24,6 +24,7 @@ jobs:
           go-version-file: go.mod
       - run: ./build.sh
       - run: bash test/mac.sh dist/Extirpate.app
+        timeout-minutes: 14
       - if: always()
         run: |
           cat results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -32,3 +33,25 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@localhost commit -qm "Results for ${{ github.sha }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/results-${{ matrix.os }}
+  units:
+    name: Unit tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          mkdir results
+          go test -timeout 6m ./... 2>&1 | tail -150 | tee results/units.txt
+          exit ${PIPESTATUS[0]}
+      - if: always()
+        run: |
+          cd results && git init -q && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Unit tests for ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/units-${{ matrix.os }}
