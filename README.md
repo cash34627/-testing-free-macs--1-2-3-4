@@ -93,6 +93,6 @@ Time Machine can keep deleted files in local copies for up to a day, so free spa
 
 ## Build
 
-`./build.sh` needs Go 1.27 or later. `go test ./...` runs the tests on any system, against a pretend Mac in a temporary folder. `test/mac.sh` tries the finished app on a real Mac and compares its sizes with those of `du`; it removes apps, so only run it on a Mac made for testing. GitHub does that for every change, on macOS 26, 15 and 14.
+`./build.sh` needs Go 1.27 or later. `go test ./...` runs the tests on any system, against a pretend Mac in a temporary folder. `test/mac.sh` tries the finished app on a real Mac and compares its sizes with those of `du`; it removes apps, so only run it on a Mac made for testing. GitHub does that for every change, on macOS 26 and 15.
 
 The Apple logo marks macOS where it is listed, and belongs to Apple. Extirpate isn't made or endorsed by Apple.

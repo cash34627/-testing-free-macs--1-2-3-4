@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 app=dist/Extirpate.app
 rm -rf dist
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$app/Contents/MacOS/extirpate" .
+CGO_ENABLED=0 GOOS=darwin GOARCH=${TEST_ARCH:-arm64} go build -trimpath -ldflags="-s -w" -o "$app/Contents/MacOS/extirpate" .
 cp packaging/Info.plist "$app/Contents/Info.plist"
 cp packaging/icon.icns "$app/Contents/Resources/AppIcon.icns"
 for m in github.com/ebitengine/purego howett.net/plist; do
