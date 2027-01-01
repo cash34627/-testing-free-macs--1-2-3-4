@@ -1,0 +1,9 @@
+ 10% Reading what the app says about itself
+ 20% Checking which files it has open
+ 30% Looking through every Library folder
+ 40% Reading installer receipts
+ 50% Following links, commands and browser connections
+ 60% Searching deeper for its identifiers
+ 70% Asking Spotlight and checking your own folders
+ 80% Looking inside what was found
+ 90% Comparing with your other apps and measuring

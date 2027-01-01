@@ -1,0 +1,11 @@
+[32m==>[0m [1mFetching downloads for: [32mclaude[39m[0m
+✔︎ Cask claude (19.9903.1,f254c3e77c997354f53c20415f7be138de1bcb8e)
+[32m==>[0m [1mInstalling Cask [32mclaude[39m[0m
+[34m==>[0m [1mMoving App 'Claude.app' to '/Applications/Claude.app'[0m
+🍺  claude was successfully installed!
+[32m==>[0m [1mDownloading bottle manifests[0m
+✔︎ Bottle Manifest cliclick (5.1)
+[32m==>[0m [1mFetching downloads for: [32mcliclick[39m[0m
+✔︎ Bottle cliclick (5.1)
+[34m==>[0m [1mPouring cliclick--5.1.arm64_sequoia.bottle.tar.gz[0m
+🍺  /opt/homebrew/Cellar/cliclick/5.1: 6 files, 161.2KB
