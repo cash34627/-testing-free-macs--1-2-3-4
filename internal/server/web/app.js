@@ -6,8 +6,9 @@ const main = $('main'), dialog = $('dialog'), tip = $('tip');
 if (look) document.body.classList.add(look);
 
 const state = {
-  view: 'apps', apps: null, sizes: {}, survey: { running: false, total: 0, done: 0, now: [], finished: null }, status: { access: 'unknown', settled: true, trashed: [], vault: 0 },
-  disk: null, folder: null, app: null, picked: new Set(), working: false, job: null, sort: 'size', filter: 'all', query: '', order: null, browsing: false,
+  view: 'home', apps: null, sizes: {}, survey: { running: false, total: 0, done: 0, now: [], finished: null }, status: { access: 'unknown', settled: true, trashed: [], vault: 0 },
+  disk: null, app: null, picked: new Set(), working: false, job: null, sort: 'size', filter: 'all', only: 'all', query: '', order: null, browsing: false,
+  world: null, place: 'all:', shown: null, // world is everything by what it belongs to, place is where one is in it
 };
 
 const CATEGORY = {
@@ -85,7 +86,7 @@ const isStale = (a) => !a.running && a.lastUsed && Date.now() - new Date(a.lastU
 function icon(a, large) {
   const cls = large ? '.large' : '';
   const letter = () => h('span.icon.mono' + cls, { 'aria-hidden': 'true' }, (a.name.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase());
-  if (!a.path) return letter();
+  if (!a.path || a.loose) return letter();
   const img = h('img.icon' + cls, { alt: '', loading: large ? 'eager' : 'lazy', decoding: 'async', src: `/api/icon?path=${encodeURIComponent(a.path)}&t=${token}` });
   img.addEventListener('error', () => img.replaceWith(letter()));
   return img;
@@ -164,19 +165,6 @@ function reveal(path) {
 
 // ---------- sidebar ----------
 
-const NAV = {
-  apps: ['Apps', 'M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z'],
-  storage: ['Storage', 'M4 4h12v12H4zM4 9.5h12M10 9.5V16'],
-  leftovers: ['Leftovers', 'M5 3h6l4 4v10H5zM11 3v4h4'],
-  settings: ['Settings', 'M3 6h8m4 0h2M3 14h2m4 0h8M13 4.2v3.6M7 12.2v3.6'],
-};
-
-function renderSidebar() {
-  const at = { app: 'apps', result: 'apps', access: 'settings' }[state.view] ?? state.view;
-  $('nav').replaceChildren(...Object.entries(NAV).map(([v, [name, path]]) => h('button', { 'aria-current': at === v && 'page', onclick: () => go(v) }, glyph(path), name)));
-  renderScanning();
-}
-
 // renderScanning is the small sign, on every page, that apps are being scanned.
 function renderScanning() {
   const v = state.survey, box = $('scanning');
@@ -211,10 +199,13 @@ async function follow() {
       state.sizes = v.sizes;
       state.survey = v;
       renderScanning();
-      if (state.view === 'apps' && !state.working && !state.job) {
-        if (!$('rows') && !$('first')) renderApps();
-        else if (was.running && !v.running) { state.order = null; renderApps(); }
-        else (($('first') && firstUpdate) || appsUpdate)();
+      if (state.view === 'home' && !state.working && !state.job) {
+        const grew = v.done !== was.done || v.running !== was.running;
+        if (was.running && !v.running) { await loadApps(); state.order = null; }
+        if (!$('inside') && !$('first')) renderHome();
+        else if ($('first') && v.running) firstUpdate();
+        else if ($('first')) renderHome();
+        else if (grew) await refresh();
       }
       if (!v.running) break;
       await new Promise((ok) => setTimeout(ok, 700));
@@ -229,12 +220,18 @@ async function scanAll(all = false) {
   follow();
 }
 
-// The storage diagram fills in by itself once the apps are done.
+// refresh brings the numbers on the page up to date without moving anything.
+async function refresh() {
+  await loadWorld();
+  if (state.view === 'home' && state.shown === 'all:' && $('rows') && menuBox.hidden && !dialog.open) fillList();
+}
+
+// The map fills in by itself once the apps are done.
 let measuring = false;
 async function measureQuietly() {
   if (measuring || state.working || state.status.access === 'off') return;
   measuring = true;
-  try { state.disk = await api('disk/measure', { quiet: true }); drawDisk(); } catch { /* the Storage page says why */ } finally { measuring = false; }
+  try { state.disk = await api('disk/measure', { quiet: true }); await refresh(); follow(); if (state.shown === 'all:' && $('easy')) easy($('easy')).catch(() => {}); } catch { /* the Storage page says why */ } finally { measuring = false; }
 }
 
 // ---------- the first scan ----------
@@ -251,7 +248,7 @@ function renderFirst() {
   show(h('div.wait.wide', { id: 'first' }, logo(), h('h1', {}, 'Scanning every app on your Mac'),
     h('p.soft', {}, 'This happens once and can take several minutes. Extirpate looks for everything each app has stored, wherever it is.'),
     h('div.track.long', {}, fill), text, now, sum, top,
-    h('div.buttons.center', {}, h('button.btn', { onclick: () => { state.browsing = true; renderApps(); } }, 'Look Around Meanwhile'))));
+    h('div.buttons.center', {}, h('button.btn', { onclick: () => { state.browsing = true; renderHome(); } }, 'Look Around Meanwhile'))));
   const rows = new Map();
   firstUpdate = () => {
     const v = state.survey, known = mine().filter((a) => full(a) !== null).sort((a, b) => full(b) - full(a)).slice(0, 6);
@@ -274,124 +271,372 @@ function renderFirst() {
 
 const split = (a) => { const f = state.sizes[a.path]; return (f.files ? `App ${bytes(f.app)} + its files ${bytes(f.files)}` : `App ${bytes(f.app)}`) + (f.unsure > 5e6 ? ` · ${bytes(f.unsure)} more may be its` : ''); };
 
-// ---------- apps ----------
+// ---------- everything in one place ----------
 
-const FILTER = {
-  all: ['All apps', () => true],
-  stale: ['Not opened in six months', isStale],
-  intel: ['Made for Intel Macs', isIntel],
-  stray: ['Outside Applications', (a) => a.stray],
-  system: ['Comes with your Mac', null],
-  nested: ['Inside other apps', null],
+// The sidebar narrows the one list down. Nothing in it is a page of its own.
+const FILTERS = {
+  all: ['Everything', null, 'Everything on your startup disk, by what it belongs to. Right-click anything to uninstall or remove it.'],
+  app: ['Apps', ['app'], 'Each app with all its files, wherever the app itself is.'],
+  loose: ['Without an App', ['loose'], 'Software that has files here but no app: what deleted apps left behind, and tools that never had one.'],
+  yours: ['Your Files', ['yours'], 'Your own folders, without what apps keep in them.'],
+  rest: ['Everything Else', ['rest'], 'Developer tools, and what macOS and several apps share. Open it to see the folders.'],
+  mac: ['macOS', ['system', 'builtin', 'hidden'], 'Your Mac needs all of this, so it can’t be uninstalled.'],
 };
-const FIXED = {
-  system: null,
-  nested: 'These belong to another app, or are on another disk. They go when you uninstall the app they came with.',
-};
+const GROUPS = [['app', 'Apps', ['app']], ['loose', 'Without an app', ['loose']], ['yours', 'Your files', ['yours']], ['rest', 'Everything else', ['rest']], ['system', 'macOS', ['system', 'builtin', 'hidden']]];
+const groupSize = (kinds) => (state.world?.entries ?? []).reduce((n, e) => n + (kinds.includes(e.kind) ? e.size : 0), 0);
+const GEAR = 'M3 6h8m4 0h2M3 14h2m4 0h8M13 4.2v3.6M7 12.2v3.6', FOLDER = 'M2.5 5.5h5l1.6 2h8.4v8.5h-15z', FILE = 'M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15', MAC = 'M3 4h14v10H3zM7 17h6', BOX = 'M4 4h12v12H4zM4 9.5h12M10 9.5V16',
+  DOTS = 'M4.5 10h.01M10 10h.01M15.5 10h.01', IN = 'M8 4.5l5.5 5.5L8 15.5';
 
-function visible() {
-  const q = state.query.trim().toLowerCase(), pool = state.filter in FIXED ? state.apps.filter((a) => a[state.filter]) : mine().filter(FILTER[state.filter][1]);
-  const rows = pool.filter((a) => !q || a.name.toLowerCase().includes(q) || a.bundleId.toLowerCase().includes(q));
-  // While apps are being scanned their order stays put, so nothing jumps
-  // from under the pointer.
-  if (!state.order) {
-    const by = { size: (a, b) => (full(b) ?? -1) - (full(a) ?? -1), name: () => 0, used: (a, b) => new Date(a.lastUsed ?? 0) - new Date(b.lastUsed ?? 0) }[state.sort];
-    state.order = new Map([...state.apps].sort((a, b) => by(a, b) || a.name.localeCompare(b.name)).map((a, i) => [a.path, i]));
-  }
-  return rows.sort((a, b) => state.order.get(a.path) - state.order.get(b.path));
+function renderSidebar() {
+  const home = state.view === 'home', root = state.disk?.root, folders = home && state.place === root;
+  const item = (on, pic, name, size, act) => h('button', { 'aria-current': on && 'page', onclick: act }, pic, h('span', {}, name), size > 0 && h('small.num', {}, bytes(size)));
+  $('nav').replaceChildren(
+    ...Object.entries(FILTERS).map(([k, [name, kinds]]) => item(home && !folders && state.filter === k, kinds ? h('i.dot.d-' + kinds[0]) : glyph(BOX), name, kinds ? groupSize(kinds) : state.world?.size, () => filterBy(k))),
+    h('hr'),
+    item(folders, glyph(FOLDER), 'All Folders', 0, () => visit(root)),
+    item(['settings', 'access'].includes(state.view), glyph(GEAR), 'Settings', 0, () => go('settings')));
+  renderScanning();
 }
 
-let appsUpdate = () => {};
-function renderApps() {
+const filterBy = (k) => { state.filter = k; state.more = false; return visit('all:'); };
+// visit shows a place, from whatever page one is on.
+const visit = (path) => { if (path) { state.place = path; go('home'); } };
+
+const appOf = (path) => state.apps?.find((a) => a.path === path);
+const isSoft = (e) => e.kind === 'app' && e.app || e.kind === 'loose' || e.kind === 'builtin';
+const ownerOf = (e) => (isSoft(e) ? { path: e.path, name: e.name, fixed: e.kind === 'builtin' } : e.owner);
+const target = (e) => (isSoft(e) ? 'app:' + e.path : e.path);
+const isReal = (p) => p?.startsWith('/');
+const isMac = (e) => ['system', 'hidden', 'builtin'].includes(e.kind) && !(e.owner && !e.owner.fixed);
+const locked = (e) => isMac(e) || (e.why && !e.open && !(ownerOf(e) && !ownerOf(e).fixed));
+const free = (e) => isReal(e.path) && !isMac(e) && !e.why && !ownerOf(e);
+const nameOf = (e) => (e.path === state.disk?.home ? 'Home' : isReal(e.path) && e.path.endsWith('/.Trash') ? 'Trash' : e.name);
+const tilde = (p) => (state.disk?.home && p.startsWith(state.disk.home + '/') ? '~' + p.slice(state.disk.home.length) : p);
+
+function renderHome() {
   if (!state.apps) return show(h('div.wait', { role: 'status' }, h('h1', {}, 'Looking for apps…')));
   const v = state.survey;
   if (!v.finished && !state.browsing) return v.running ? renderFirst() : state.status.access === 'off' ? renderWelcome() : (scanAll(), renderFirst());
-
-  const lede = h('p.lede'), rows = h('div', { id: 'rows' }), float = h('div.float', { hidden: true }), made = new Map();
-  const search = h('input', { id: 'search', type: 'search', placeholder: 'Search', 'aria-label': 'Search apps', autocomplete: 'off', spellcheck: false, value: state.query, oninput: () => { state.query = search.value; fill(); } });
-  const choose = (label, options, on, change) => h('select', { 'aria-label': label, onchange: (e) => { change(e.target.value); state.order = null; fill(); } }, options.map(([k, t]) => h('option', { value: k, selected: k === on }, t)));
-
-  const row = (a) => {
-    const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + a.name, onchange: () => { box.checked ? state.picked.add(a.path) : state.picked.delete(a.path); update(); } });
-    const what = h('p'), size = h('b.num'), app = h('i.k-app'), files = h('i.k-data'), fixed = a.system || a.nested;
-    const el = h('div.cell.app', { 'data-path': a.path }, !fixed && box, h(fixed ? 'div.open' : 'button.open', { onclick: fixed ? null : () => openApp(a), 'aria-label': fixed ? null : 'Open ' + a.name },
-      icon(a), h('span.name', {}, h('b', {}, a.name), what), h('span.meter', { 'aria-hidden': 'true' }, app, files), size, fixed ? lock(a.system ? 'Part of macOS' : 'Part of another app') : h('span.chevron', { 'aria-hidden': 'true' }, '›')));
-    const set = (most) => {
-      const f = state.sizes[a.path], n = full(a);
-      box.checked = state.picked.has(a.path);
-      put(what, [n === null ? (v.running || state.survey.running ? 'Waiting to be scanned' : 'Not scanned yet') : split(a), a.nested ? whereabouts(a) : used(a), isIntel(a) && 'Intel', a.stray && 'Outside Applications'].filter(Boolean).join(' · '));
-      put(size, n === null ? '–' : bytes(n));
-      const k = n === null ? 0 : 100 / Math.max(most, n);
-      app.style.width = k * (f?.app ?? 0) + '%';
-      files.style.width = k * (f?.files ?? 0) + '%';
-    };
-    return { el, set };
-  };
-  const update = appsUpdate = () => {
-    const all = mine(), known = all.filter((a) => full(a) !== null), sum = (k) => known.reduce((n, a) => n + state.sizes[a.path][k], 0);
-    put(lede, !known.length ? `${count(all.length, 'app')} found. Their sizes appear as they are scanned.` : `${count(all.length, 'app')} take up ${bytes(sum('app') + sum('files'))}: ${bytes(sum('app'))} for the apps themselves and ${bytes(sum('files'))} for files they keep elsewhere.` + (state.survey.partial ? ' Some files are hidden, so the real numbers are higher.' : ''));
-    const most = Math.max(1, ...known.map(full));
-    for (const el of rows.querySelectorAll('[data-path]')) made.get(el.dataset.path)?.set(most);
-    const on = all.filter((a) => state.picked.has(a.path));
-    float.hidden = !on.length;
-    main.classList.toggle('floating', on.length > 0);
-    float.replaceChildren(h('span.num', {}, `${count(on.length, 'app')} · ${bytes(on.reduce((n, a) => n + (full(a) ?? 0), 0))}`),
-      h('button.btn', { onclick: () => { state.picked.clear(); update(); } }, 'Clear'), h('button.btn.red', { onclick: () => scanPicked(on).catch((e) => problem('Could not scan', e)) }, 'Uninstall…'));
-  };
-  // What can't be uninstalled is listed too, because it takes up space.
-  const built = (few) => {
-    const q = state.query.trim().toLowerCase(), d = state.disk;
-    const list = state.apps.filter((a) => a.system && (!q || a.name.toLowerCase().includes(q))).sort((a, b) => (full(b) ?? -1) - (full(a) ?? -1) || a.name.localeCompare(b.name));
-    const os = d?.system > 0 && (!q || 'macos'.includes(q)) && h('div.cell.app', {}, h('div.open', {}, apple(), h('span.name', {}, h('b', {}, d.os || 'macOS'), h('p', {}, 'Your Mac can’t run without it')),
-      h('span.meter', { 'aria-hidden': 'true' }, h('i.k-system')), h('b.num', {}, bytes(d.system)), lock('macOS itself')));
-    if (os) os.querySelector('.meter i').style.width = '100%';
-    if (!os && !list.length) return [];
-    for (const a of list) if (!made.has(a.path)) made.set(a.path, row(a));
-    const shown = few ? list.slice(0, 5) : list, slot = h('div', {});
-    slot.append(...section('Comes with your Mac', [os, shown.map((a) => made.get(a.path).el),
-      list.length > shown.length && h('div.cell', {}, h('button.text', { onclick: () => { slot.replaceWith(...built(false)); update(); } }, `Show ${list.length - shown.length} more`))], h('span.soft', {}, 'Can’t be uninstalled')));
-    return [slot];
-  };
-  const fill = () => {
-    const q = state.query.trim();
-    if (state.filter === 'system') { rows.replaceChildren(...built(false)); return update(); }
-    const list = visible();
-    for (const a of list) if (!made.has(a.path)) made.set(a.path, row(a));
-    rows.replaceChildren(...(FIXED[state.filter] ? [h('p.lede', {}, FIXED[state.filter])] : []), list.length ? h('div.card', {}, list.map((a) => made.get(a.path).el))
-      : h('div.card', {}, q ? cell(`No app matches “${q}”`, 'If you deleted it already, its files may still be here.', h('button.btn', { onclick: () => findDeleted(q) }, 'Look for Its Files')) : cell('No apps here', null)), ...(state.filter === 'all' ? built(!q) : []));
-    update();
-  };
-  show([h('h1', {}, 'Apps'), lede, h('div.card.pad', { id: 'disk' }), notices(),
-    h('div.tools', { id: 'tools' }, search, choose('Show', Object.entries(FILTER).map(([k, [t]]) => [k, t]), state.filter, (x) => { state.filter = x; }),
-      choose('Sort by', [['size', 'Largest first'], ['name', 'By name'], ['used', 'Longest unused first']], state.sort, (x) => { state.sort = x; })), rows], float);
-  renderScanning();
+  const search = h('input', { id: 'search', type: 'search', placeholder: 'Search apps and folders', 'aria-label': 'Search', autocomplete: 'off', spellcheck: false, value: state.query, oninput: () => { state.query = search.value; if (state.place !== 'all:') browse('all:'); else fillList(); } });
+  const float = h('div.float', { hidden: true });
+  state.shown = null;
+  show([h('header.title', {}, h('div', { id: 'title' }), h('div.tools', {}, search, h('button.round', { 'aria-label': 'Scan again', title: 'Scan again', onclick: again }, glyph('M15.5 7.5A6 6 0 1 0 16 11M16 3.5v4h-4')))),
+    h('div.card.pad', { id: 'disk' }), h('div', { id: 'inside' })], float);
+  float.id = 'float';
   drawDisk();
-  if (!state.disk) api('disk').then((d) => { state.disk ??= d; drawDisk(); if (rows.isConnected) fill(); }).catch(() => {});
-  fill();
+  return browse(state.place);
+}
+
+// again brings everything up to date, while the page stays as it is.
+function again() {
+  toast('Scanning again. Everything stays on screen meanwhile.');
+  scanAll(true);
+  measureQuietly();
+}
+
+function drawDisk() {
+  const d = state.disk, box = $('disk');
+  if (d?.total) put($('room'), `${bytes(d.free + (d.spare ?? 0))} available`);
+  if (!box) return;
+  box.hidden = !d?.total;
+  if (!box.hidden) box.replaceChildren(diskBar(d));
+}
+
+// diskBar draws the whole disk, used and free.
+function diskBar(d) {
+  // Finder counts what macOS clears by itself as available, so this does too.
+  const spare = d.spare ?? 0, room = d.free + spare;
+  const shown = GROUPS.map(([k, name, kinds]) => [k, name, groupSize(kinds)]).filter(([, , n]) => n > 0);
+  if (!shown.length) shown.push(['rest', 'Used', d.total - room]);
+  if (spare > 1e8) shown.push(['spare', 'Cleared when needed', spare]);
+  shown.push(['free', 'Free', d.free]);
+  const act = { app: () => filterBy('app'), loose: () => filterBy('loose'), yours: () => filterBy('yours'), system: () => filterBy('mac'), rest: () => filterBy('rest') };
+  const light = (k) => (e) => { for (const el of e.currentTarget.closest('.disk').querySelectorAll('[data-kind]')) el.classList.toggle('dim', !!k && el.dataset.kind !== k); };
+  const bar = h('div.bar.tall', { role: 'img', 'aria-label': shown.map(([, name, n]) => `${name} ${bytes(n)}`).join(', ') }, shown.map(([k, name, n]) => {
+    const share = 100 * n / d.total, part = h('i.d-' + k, { 'data-kind': k, onclick: act[k], onmouseenter: light(k),
+      onmousemove: (e) => hint(e, `${name}: ${bytes(n)}, ${share < 1 ? 'less than 1' : Math.round(share)}%`), onmouseleave: (e) => { tip.hidden = true; light(null)(e); } });
+    part.style.flex = `${n} 1 0`;
+    return part;
+  }));
+  return h('div.disk', {}, h('div.sums', {}, h('p.total.num', {}, bytes(d.total - room) + ' ', h('small.soft', {}, `used of ${bytes(d.total)}`)), h('p.total.num', {}, bytes(room) + ' ', h('small.soft', {}, 'available'))), bar);
+}
+
+async function loadWorld() {
+  state.world = await api('disk/look', { path: 'all:' });
+  renderSidebar();
+  drawDisk();
+}
+
+const openPlace = (path, from) => ($('inside') ? browse(path, from).catch((e) => tell('Could not open that', e.message)) : visit(path));
+
+let latest = 0;
+async function browse(path, from) {
+  const turn = ++latest, all = path === 'all:', slot = $('inside');
+  tip.hidden = true;
+  closeMenu();
+  if (all || !state.world) { await loadWorld(); if (!all && turn !== latest) return; }
+  let f = all ? state.world : await api('disk/look', { path }).catch(() => null);
+  if (turn !== latest || !slot.isConnected) return; // another place was opened since
+  if (!f) f = state.world; // it is gone, so show what is there
+  const before = state.shown;
+  Object.assign(state, { place: f.path, shown: f.path, here: f });
+  renderSidebar();
+  heading(f);
+  if (f.path === 'all:') {
+    const kept = slot.querySelector('.map') ?? h('div.map', { role: 'group' });
+    if (!$('narrow')) {
+      for (const el of [...slot.children]) if (el !== kept) el.remove();
+      if (!kept.isConnected) slot.append(kept);
+      kept.before(h('div', { id: 'narrow' }));
+      kept.after(h('div', { id: 'easy' }), h('div', { id: 'rows' }));
+    }
+    const extra = $('easy'), tools = $('narrow');
+    narrowing(tools);
+    fillList(from, before);
+    easy(extra).catch(() => {});
+    return;
+  }
+  const map = h('div.map', { role: 'group' }), old = slot.querySelector('.map');
+  const keep = old ?? map, crumbs = trail(f), list = h('div.card', { id: 'rows' });
+  fillRows(list, f.entries, f, 14);
+  if (f.rest > 1e5) list.append(cell('Everything smaller', 'Too small to list one by one', h('b.num', {}, bytes(f.rest))));
+  // The map keeps its place among its neighbours, so opening a folder moves nothing.
+  for (const el of [...slot.children]) if (el !== keep) el.remove();
+  if (!keep.isConnected) slot.append(keep);
+  keep.before(crumbs);
+  keep.after(list);
+  treemap(keep, f, from, before);
+  setFloat();
+}
+
+function trail(f) {
+  const up = f.trail.at(-2);
+  return h('div.crumbs', {}, h('button.round', { disabled: !up, 'aria-label': 'Go up', title: up ? 'Back to ' + up.name : null, onclick: () => openPlace(up.path) }, glyph('M12 4.5 6.5 10l5.5 5.5')),
+    h('span', {}, f.trail.map((c, i) => [i > 0 && ' › ', i === f.trail.length - 1 ? h('b', {}, c.name) : h('button.text', { onclick: () => openPlace(c.path) }, c.name)])), h('b.num', {}, bytes(f.size)));
+}
+
+function heading(f) {
+  const box = $('title'), o = f.path.startsWith('app:') ? f.owner : null;
+  box.entry = null;
+  if (f.path === 'all:') return box.replaceChildren(h('h1', {}, FILTERS[state.filter][0]), h('p.lede', {}, FILTERS[state.filter][2]));
+  if (!o) return box.replaceChildren(h('h1', {}, f.trail.at(-1).name), h('p.lede', {}, f.owner ? [`Belongs to ${f.owner.name}. `, !fixed(f.owner) && h('button.text', { onclick: () => uninstall(f.owner) }, `Uninstall ${f.owner.name}…`)] : 'Right-click anything to remove it, or to uninstall what it belongs to.'));
+  const a = appOf(o.path) ?? { path: o.path, name: o.name, archs: [] };
+  box.entry = { kind: 'app', app: true, path: o.path, name: o.name, size: f.size };
+  box.replaceChildren(h('header.head', {}, icon(a, true), h('div', {}, h('h1', {}, a.name), h('p.soft', {}, describe(a) || 'Part of macOS')),
+    h('div.buttons', {}, fixed(o) ? h('span.soft', {}, 'This comes with macOS and can’t be uninstalled.') : [h('button.btn.red', { onclick: () => uninstall(o) }, 'Uninstall…'), h('button.btn', { onclick: () => openApp(a) }, 'Choose What Goes…')])));
+}
+
+const fixed = (o) => { const a = appOf(o.path); return !!(o.fixed || a?.system || a?.nested); };
+const describe = (a) => [a.version && 'Version ' + a.version, where(a), !a.loose && used(a), isIntel(a) && 'Made for Intel'].filter(Boolean).join(' · ');
+const where = (a) => (a.loose ? (a.trashed ? 'Its app is in the Trash' : 'No app found for it') : a.disk ? `On the disk “${a.disk}”` : a.stray ? 'In ' + tilde(a.path.slice(0, a.path.lastIndexOf('/'))) : null);
+
+// ---------- the list ----------
+
+const FILTER = { all: ['All', () => true], stale: ['Not opened in six months', isStale], intel: ['Made for Intel Macs', isIntel], stray: ['Outside Applications', (a) => a.stray] };
+function narrowing(box) {
+  const choose = (label, options, on, change) => h('select', { 'aria-label': label, onchange: (e) => { change(e.target.value); state.order = null; fillList(); } }, options.map(([k, t]) => h('option', { value: k, selected: k === on }, t)));
+  const apps = state.filter === 'app';
+  box.className = 'tools';
+  box.replaceChildren(h('h2', { id: 'count' }), apps ? choose('Show', Object.entries(FILTER).map(([k, [t]]) => [k, t]), state.only, (x) => { state.only = x; }) : '',
+    choose('Sort by', [['size', 'Largest first'], ['name', 'By name'], ...(apps ? [['used', 'Longest unused first']] : [])], state.sort === 'used' && !apps ? 'size' : state.sort, (x) => { state.sort = x; }));
+}
+
+// matching are the things that the sidebar, the search and the menus leave.
+function matching() {
+  const q = state.query.trim().toLowerCase(), kinds = FILTERS[state.filter][1], only = state.filter === 'app' ? FILTER[state.only][1] : null;
+  const rows = (state.world?.entries ?? []).filter((e) => (!kinds || kinds.includes(e.kind)) && (!q || nameOf(e).toLowerCase().includes(q) || appOf(e.path)?.bundleId?.toLowerCase().includes(q)) && (!only || only(appOf(e.path) ?? { archs: [] })));
+  // While apps are being scanned the order stays put, so nothing jumps from
+  // under the pointer.
+  if (!state.order || !state.survey.running) {
+    const t = (e) => new Date(appOf(e.path)?.lastUsed ?? 0), by = { size: (a, b) => b.size - a.size, name: () => 0, used: (a, b) => t(a) - t(b) }[state.sort];
+    state.order = new Map([...state.world.entries].sort((a, b) => by(a, b) || nameOf(a).localeCompare(nameOf(b))).map((e, i) => [e.path, i]));
+  }
+  return rows.sort((a, b) => (state.order.get(a.path) ?? 1e9) - (state.order.get(b.path) ?? 1e9));
+}
+
+function fillList(from, before) {
+  const rows = $('rows'), map = document.querySelector('#inside .map');
+  if (!map || !$('count')) return; // still opening, and it will be filled then
+  const list = matching(), q = state.query.trim(), size = list.reduce((n, e) => n + e.size, 0);
+  const f = { ...state.world, path: 'all:', entries: [...list].sort((a, b) => b.size - a.size), size };
+  put($('count'), `${count(list.length, 'item')}, ${bytes(size)}`);
+  treemap(map, f, from, before);
+  const card = h('div.card'), small = list.filter((e) => e.known && e.size < 1e6 && e.kind === 'loose'), main = small.length > 2 && !q && !state.more ? list.filter((e) => !small.includes(e)) : list;
+  fillRows(card, main, f, 30);
+  if (main !== list) card.append(h('div.cell', {}, h('button.text', { onclick: () => { state.more = true; fillList(); } }, `Show ${small.length} smaller than 1 MB`)));
+  if (!list.length) card.append(q ? cell(`Nothing matches “${q}”`, 'If you deleted it already, its files may still be here under another name.', h('button.btn', { onclick: () => findDeleted(q) }, 'Look for Its Files')) : cell('Nothing here', null));
+  rows.replaceChildren(card);
+  if (state.filter === 'loose') past(rows).catch(() => {});
+  setFloat();
+}
+
+function fillRows(card, entries, f, few) {
+  const most = Math.max(1, ...entries.map((e) => e.size));
+  const fill = (n) => {
+    card.replaceChildren(...entries.slice(0, n).map((e) => row(e, f, most)));
+    if (entries.length > n) card.append(h('div.cell', {}, h('button.text', { onclick: () => fill(1000) }, `Show ${Math.min(entries.length, 1000) - n} more`)));
+  };
+  fill(few);
+  if (!entries.length && f.path !== 'all:') card.append(h('div.cell', {}, h('div', {}, 'Nothing larger than 1 MB is in here.')));
+}
+
+function row(e, f, most) {
+  const o = ownerOf(e), soft = isSoft(e), a = soft ? appOf(e.path) ?? { path: e.path, name: e.name, archs: [] } : null, mine = o && !fixed(o), inApp = f.path.startsWith('app:'), owned = f.owner;
+  const pic = soft ? icon(a) : e.kind === 'system' && !isReal(e.path) ? apple() : o && appOf(o.path) && !owned ? icon(appOf(o.path)) : h('span.icon.sheet.d-' + e.kind, { 'aria-hidden': 'true' }, glyph(e.open ? FOLDER : FILE));
+  const open = e.open && (() => openPlace(target(e))), part = h('i.d-' + e.kind), rest = soft && e.kind === 'app' && state.sizes[e.path]?.files > 0 && h('i.d-data');
+  const share = Math.max(1, 100 * e.size / most);
+  part.style.width = (rest ? share * (1 - state.sizes[e.path].files / Math.max(1, e.size)) : share) + '%';
+  if (rest) rest.style.width = share * state.sizes[e.path].files / Math.max(1, e.size) + '%';
+  const about = !e.known ? 'Waiting to be scanned'
+    : e.path === 'macos:' ? 'Your Mac can’t run without it'
+    : e.kind === 'builtin' ? 'What this part of macOS has stored'
+      : e.kind === 'loose' ? [where(a), count(e.files, 'file or folder', 'files and folders'), a.doubt && `may be used by ${a.doubt}`].filter(Boolean).join(' · ')
+        : soft ? [state.sizes[e.path] && split(a), used(a), isIntel(a) && 'Intel', where(a)].filter(Boolean).join(' · ')
+          : inApp ? `${CATEGORY[e.kind] ?? 'Other files'} · ${tilde(e.path)}`
+            : o && !owned ? `Belongs to ${o.name}` : e.why && !e.open && !owned ? sentence(e.why) : count(e.files, 'file');
+  const box = f.path === 'all:' && mine && h('input', { type: 'checkbox', 'aria-label': 'Select ' + e.name, checked: state.picked.has(e.path), onchange: () => { box.checked ? state.picked.add(e.path) : state.picked.delete(e.path); setFloat(); } });
+  const el = h('div.cell.app', { 'data-path': e.path, 'data-kind': e.kind }, f.path === 'all:' && (box || h('span.nobox')), h(open ? 'button.open' : 'div.open', { onclick: open || null, 'aria-label': open ? 'Open ' + nameOf(e) : null },
+    pic, h('span.name', {}, h('b', {}, nameOf(e)), h('p', { title: inApp ? tilde(e.path) : null }, about)), h('span.meter', { 'aria-hidden': 'true' }, part, rest), h('b.num', {}, e.known ? bytes(e.size) : '–')),
+  h('span.act', {}, e.name === 'Not measured yet' ? h('button.btn', { onclick: measure }, 'Measure…') : mine && !owned ? h('button.btn', { 'aria-label': 'Uninstall ' + o.name, onclick: () => uninstall(o) }, 'Uninstall…') : locked(e) ? lock(sentence(e.why || 'Your Mac needs this')) : free(e) ? h('button.btn', { 'aria-label': 'Remove ' + nameOf(e), onclick: () => remove(e) }, 'Remove…') : null),
+  h('button.round.dots', { 'aria-label': 'More for ' + nameOf(e), 'aria-haspopup': 'menu', onclick: (ev) => { const r = ev.currentTarget.getBoundingClientRect(); openMenu(e, r.right, r.bottom + 4, true); } }, glyph(DOTS)));
+  el.entry = e;
+  return el;
+}
+
+// setFloat shows the bar for the apps that are ticked.
+function setFloat() {
+  const float = $('float'), on = state.place === 'all:' ? (state.world?.entries ?? []).filter((e) => state.picked.has(e.path)) : [];
+  if (!float) return;
+  float.hidden = !on.length;
+  main.classList.toggle('floating', on.length > 0);
+  float.replaceChildren(h('span.num', {}, `${count(on.length, 'app')} · ${bytes(on.reduce((n, e) => n + e.size, 0))}`),
+    h('button.btn', { onclick: () => { state.picked.clear(); for (const b of document.querySelectorAll('#rows input')) b.checked = false; setFloat(); } }, 'Clear'),
+    h('button.btn.red', { onclick: () => (on.length === 1 ? uninstall(ownerOf(on[0])) : scanPicked(on.map((e) => appOf(e.path)).filter(Boolean)).catch((e) => problem('Could not scan', e))) }, 'Uninstall…'));
 }
 
 // put changes text only when it differs, which spares the page a redraw.
-const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-const whereabouts = (a) => a.path.slice(0, a.path.lastIndexOf('/')).replace(state.disk?.home ?? '\0', '~');
+const put = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
 
-function drawDisk() {
-  const box = $('disk');
-  if (state.disk?.total) $('room').textContent = `${bytes(state.disk.free + (state.disk.spare ?? 0))} available`;
-  if (!box) return;
-  box.hidden = !state.disk?.total;
-  if (box.hidden) return;
-  const here = state.view === 'storage';
-  const on = here && state.folder?.startsWith('kind:') ? state.folder.slice(5) : null;
-  const choose = here ? (k) => openPlace(on === k ? state.disk.root : 'kind:' + k) : (k) => { state.folder = 'kind:' + k; go('storage'); };
-  box.replaceChildren(diskBar(state.disk, choose, on), ...(here ? [] : [h('div.more', {}, h('button.text', { onclick: () => go('storage') }, state.disk.shares ? 'Look Inside' : 'See What Uses It'))]));
+// past lists what was removed before, to search for it again.
+async function past(rows) {
+  const rs = await api('removed');
+  if (state.filter !== 'loose' || !rows.isConnected || !rs.length || $('past')) return;
+  rows.append(h('div', { id: 'past' }, section('Removed with Extirpate', rs.map((r) => cell(r.name, new Date(r.when).toLocaleDateString(undefined, { dateStyle: 'medium' }) + (r.held ? ` · ${bytes(r.held)} still in the Trash` : ''),
+    h('button.btn', { 'aria-label': 'Search again for ' + r.name, onclick: () => scanAgain(r) }, 'Search Again'))))));
 }
 
-// notices are apps thrown away in Finder, which leaves their files behind.
-function notices() {
-  const thrown = state.status.trashed;
-  return thrown.length > 0 && section('Only half removed', thrown.map((a) => h('div.cell', {}, icon(a), h('div', {}, h('h3', {}, a.name),
-    h('p', {}, 'You put the app in the Trash, but its other files are still on this Mac.')),
-  h('button.btn', { 'aria-label': 'Find files of ' + a.name, onclick: () => openApp(a) }, 'Find Its Files'))));
+async function scanAgain(r) {
+  state.view = 'app';
+  try {
+    const s = await watch(`Searching again for ${r.name}`, null, 'recheck', { id: r.id }, () => go('home'));
+    if (!s) return;
+    review({ ...s, name: r.name, back: () => go('home'), title: s.findings.length ? `Still here from ${r.name}` : `Nothing is left of ${r.name}`,
+      intro: s.findings.length ? 'You left these last time, or they came back since.' : `Went through ${count(s.looked, 'item')} on this Mac.` });
+  } catch (e) { await go('home'); tell('Could not search again', e.message); }
+}
+
+// easy lists things that can usually go.
+async function easy(slot) {
+  if (!state.disk?.shares) return slot.replaceChildren();
+  const groups = await api('disk/cleanup'), back = () => go('home');
+  if (slot.isConnected) slot.replaceChildren(...(groups.length ? [h('div.easy', {}, h('span.soft', {}, 'Easy to clear:'), groups.map((g) => h('button.chip', { 'aria-label': 'Review ' + g.title, title: g.text, onclick: () => review({ key: 'clean:' + g.id, name: g.title, title: g.title, findings: g.items, files: true, back, intro: g.text + ' Nothing is ticked until you tick it.' }) }, g.title, h('span.soft.num', {}, bytes(g.size)))))] : []));
+}
+
+// ---------- the menu on everything ----------
+
+const menuBox = $('menu');
+let menuFrom = null;
+function closeMenu() {
+  if (menuBox.hidden) return;
+  menuBox.hidden = true;
+  menuFrom?.isConnected && menuFrom.focus({ preventScroll: true });
+}
+
+// openMenu offers everything that can be done with one thing. Where a thing is
+// part of some software, the first choice is always to uninstall all of that.
+function openMenu(e, x, y, right) {
+  const o = ownerOf(e), mine = o && !fixed(o), self = o && e.path === o.path, place = target(e), items = [];
+  if (mine) items.push([`Uninstall ${o.name}…`, () => uninstall(o), 'red'], ['Choose What Goes…', () => openApp(appOf(o.path) ?? { path: o.path, name: o.name, archs: [] })]);
+  else if (free(e)) items.push([isReal(e.path) && e.path.includes('/.Trash/') ? 'Delete for Good…' : 'Move to Trash…', () => remove(e), 'red']);
+  else items.push([isMac(e) || o ? 'Part of macOS, can’t be removed' : `Can’t be removed: ${e.why || 'several things are in here'}`, null]);
+  items.push(null);
+  if (e.open && place !== state.shown) items.push(['Look Inside', () => openPlace(place)]);
+  if (o && !self && 'app:' + o.path !== state.shown) items.push([`Show All of ${o.name}`, () => openPlace('app:' + o.path)]);
+  if (isReal(e.path) && e.path !== state.disk?.root) items.push(['Show in Finder', () => api('reveal', { path: e.path }).catch((err) => tell('Could not show it', err.message))]);
+  if (items.at(-1) === null) items.pop();
+  tip.hidden = true;
+  menuFrom = document.activeElement;
+  menuBox.replaceChildren(h('p', {}, h('b', {}, nameOf(e)), h('span.soft.num', {}, e.known === false ? '' : bytes(e.size))),
+    ...items.map((i) => (i ? h('button' + (i[2] ? '.' + i[2] : ''), { role: 'menuitem', disabled: !i[1], onclick: () => { menuFrom = null; closeMenu(); i[1](); } }, i[0]) : h('hr'))));
+  menuBox.hidden = false;
+  const w = menuBox.offsetWidth, t = menuBox.offsetHeight;
+  menuBox.style.left = Math.max(8, Math.min(right ? x - w : x, innerWidth - w - 8)) + 'px';
+  menuBox.style.top = Math.max(8, y + t + 8 > innerHeight ? Math.max(8, y - t) : y) + 'px';
+  menuBox.focus({ preventScroll: true });
+}
+const closeQuietly = () => { menuFrom = null; closeMenu(); };
+addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input')) return; // for cutting and pasting
+  e.preventDefault();
+  if (state.working || dialog.open || e.target.closest('#menu')) return;
+  let el = e.target;
+  while (el && !el.entry) el = el.parentElement;
+  if (el) openMenu(el.entry, e.clientX, e.clientY); else closeQuietly();
+});
+addEventListener('mousedown', (e) => { if (!e.target.closest('#menu')) closeQuietly(); }, true);
+addEventListener('wheel', () => closeQuietly(), { passive: true });
+addEventListener('resize', closeQuietly);
+addEventListener('blur', closeQuietly);
+menuBox.addEventListener('keydown', (e) => {
+  const all = [...menuBox.querySelectorAll('button:not(:disabled)')], at = all.indexOf(document.activeElement);
+  if (e.key === 'Escape') closeMenu();
+  else if (e.key === 'ArrowDown') all[(at + 1) % all.length]?.focus();
+  else if (e.key === 'ArrowUp') all[(at <= 0 ? all.length : at) - 1]?.focus();
+  else return;
+  e.preventDefault();
+});
+
+// remove takes one file or folder of the person's own.
+async function remove(e) {
+  try {
+    const { key, finding } = await api('disk/pick', { path: e.path }), gone = e.path.includes('/.Trash/'), name = nameOf(e);
+    if (!await sheet(gone ? `Delete “${name}” for good?` : `Move “${name}” to the Trash?`, `${bytes(finding.size)}, ${count(e.files, 'file')}. It is at ${finding.display}.` + (gone ? ' This can’t be undone.' : ''), [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']])) return;
+    await deleted(await removal(gone ? 'Deleting' : 'Moving to the Trash', { key, paths: [e.path] }, { name }), () => go('home'));
+  } catch (err) { if (!$('inside')) await go('home'); tell('Nothing changed', err.message); }
+}
+
+// uninstall removes an app or program as a whole, after one question.
+async function uninstall(o) {
+  if (state.working || dialog.open) return;
+  cancelJob();
+  const a = appOf(o.path) ?? { path: o.path, name: o.name, archs: [] }, job = state.job = new AbortController();
+  const note = h('p.soft', { role: 'status' }, 'Starting…'), fill = h('i'), body = h('div.ask', {}, h('div.track.full', {}, fill), note);
+  const close = () => { dialog.onclose = null; dialog.close(); }, red = h('button.btn.red', { disabled: true }, 'Uninstall'), choose = h('button.btn', { hidden: true }, 'Choose…');
+  dialog.onclose = () => { dialog.onclose = null; if (state.job === job) cancelJob(); };
+  dialog.replaceChildren(h('header.head', {}, icon(a, true), h('div', {}, h('h2', {}, `Uninstall ${a.name}?`), h('p.soft', {}, describe(a)))), body, h('div.buttons', {}, h('button.btn', { onclick: () => dialog.close() }, 'Cancel'), choose, red));
+  dialog.showModal();
+  const poll = setInterval(async () => {
+    try { const p = await api('progress', undefined, job.signal); if (p.text && note.isConnected) { put(note, p.text); fill.style.width = 100 * p.part + '%'; } } catch { /* the scan itself reports problems */ }
+  }, 300);
+  let s;
+  try { s = { ...await api('scan', { path: a.path }, job.signal), name: a.name, app: a, back: () => go('home') }; }
+  catch (e) { if (!job.signal.aborted) { close(); tell(`Could not look for the files of ${a.name}`, e.message); } return; }
+  finally { clearInterval(poll); if (state.job === job) state.job = null; }
+  if (!dialog.open) return;
+  const sure = s.findings.filter((f) => f.selected), maybe = s.findings.filter((f) => !f.selected), big = [...sure].sort((x, y) => y.size - x.size);
+  const extra = maybe.length > 0 && tick(maybe.length === 1 ? `Also remove ${maybe[0].display} (${bytes(maybe[0].size)}), which may belong to it` : `Also remove ${maybe.length} things that may belong to it (${bytes(total(maybe))})`);
+  const passwords = s.secrets?.length > 0 && tick(`Also delete ${count(s.secrets.length, 'saved password')}, which can’t be undone`);
+  const sum = h('p.total.num'), update = () => { const n = [...sure, ...(extra?.box?.checked ? maybe : [])]; sum.replaceChildren(bytes(total(n)) + ' ', h('small.soft', {}, `in ${count(n.length, 'item')}, all to the Trash`)); red.disabled = !n.length; };
+  if (extra) extra.box.onchange = update;
+  body.replaceChildren(sum, h('div.parts', {}, big.slice(0, 4).map((f) => h('div.cell', {}, h('div.path', {}, f.display), h('span.num.soft', {}, bytes(f.size)))), big.length > 4 && h('div.cell', {}, h('div.soft', {}, `and ${big.length - 4} more`), h('span.num.soft', {}, bytes(total(big.slice(4)))))),
+    ...[a.running && `${a.name} is open and will be closed first.`, sure.some((f) => f.note?.startsWith('Contains documents')) && 'This includes documents kept inside the app. Copy out anything you want first.', ...(s.warnings ?? []),
+      s.hidden?.length > 0 && 'macOS hid some folders, so there may be more. Turn on Full Disk Access in Settings to find it.'].filter(Boolean).map((t) => h('p.soft', {}, t)),
+    extra?.el ?? '', maybe.length > 1 ? h('p.fine', {}, maybe.slice(0, 5).map((f) => f.display).join(', ') + (maybe.length > 5 ? '…' : '')) : '', passwords?.el ?? '');
+  update();
+  choose.hidden = false;
+  choose.onclick = () => { close(); state.view = 'app'; state.app = a; renderSidebar(); review(s); };
+  red.onclick = () => { close(); state.app = a; carryOut(s, [...sure, ...(extra?.box?.checked ? maybe : [])], { whole: true, passwords: !!passwords?.box?.checked }); };
+  red.focus();
 }
 
 // ---------- scanning one app ----------
@@ -431,9 +676,9 @@ async function openApp(a, fresh = false) {
   state.view = 'app'; state.app = a;
   renderSidebar();
   try {
-    const scan = await watch(`Scanning ${a.name}`, a, 'scan', { path: a.path, fresh }, () => go('apps'));
+    const scan = await watch(`Scanning ${a.name}`, a, 'scan', { path: a.path, fresh }, () => go('home'));
     if (!scan || state.app !== a) return;
-    review({ ...scan, name: a.name, app: a, back: () => go('apps') });
+    review({ ...scan, name: a.name, app: a, back: () => go('home') });
     if (fresh) follow();
   } catch (e) { if (state.app === a) problem('Could not scan this app', e); }
 }
@@ -442,13 +687,13 @@ async function findDeleted(q) {
   state.view = 'app'; state.app = null;
   renderSidebar();
   try {
-    const s = await watch(`Looking for ${q}`, null, 'search', { query: q }, () => go('apps'));
-    if (s) review({ ...s, name: q, back: () => go('apps'), title: s.findings.length ? `Possible files of ${q}` : `Nothing found for ${q}`,
+    const s = await watch(`Looking for ${q}`, null, 'search', { query: q }, () => go('home'));
+    if (s) review({ ...s, name: q, back: () => go('home'), title: s.findings.length ? `Possible files of ${q}` : `Nothing found for ${q}`,
       intro: s.findings.length ? 'A name alone proves little, so nothing is ticked. Tick what you recognize.' : 'No file on this Mac carries that name.' });
-  } catch (e) { await go('apps'); tell('Could not search', e.message); }
+  } catch (e) { await go('home'); tell('Could not search', e.message); }
 }
 
-const problem = (title, e) => show(h('div.wait', { role: 'alert' }, h('h1', {}, title), h('p.soft', {}, e.message), h('p', {}, h('button.btn', { onclick: () => go('apps') }, 'Back to Apps'))));
+const problem = (title, e) => show(h('div.wait', { role: 'alert' }, h('h1', {}, title), h('p.soft', {}, e.message), h('p', {}, h('button.btn', { onclick: () => go('home') }, 'Back'))));
 
 // ---------- what was found ----------
 
@@ -461,10 +706,10 @@ function review(s) {
   const chart = h('div.card.pad'), float = h('div.float'), syncs = [];
   const refresh = () => {
     syncs.forEach((f) => f());
-    const picked = fs.filter((f) => chosen.has(f.path)), keepsApp = s.app && !s.app.trashed && !chosen.has(s.app.path);
+    const picked = fs.filter((f) => chosen.has(f.path)), keepsApp = s.app && !s.app.trashed && !s.app.loose && !chosen.has(s.app.path);
     if (sure.length && s.app) chart.replaceChildren(...storage(byKind(sure), chosen, picked));
     float.replaceChildren(h('span.num', {}, `${picked.length} of ${count(fs.length, 'item')} · ${bytes(total(picked))}`),
-      h('button.btn.red', { disabled: !picked.length, onclick: () => confirmRemoval(s, picked, keepsApp) }, s.app && !keepsApp && !s.app.trashed ? 'Uninstall…' : 'Remove…'));
+      h('button.btn.red', { disabled: !picked.length, onclick: () => confirmRemoval(s, picked, keepsApp) }, s.app && !keepsApp && (!s.app.trashed || s.app.loose) ? 'Uninstall…' : 'Remove…'));
   };
   show([
     s.back && h('div.back', {}, h('button.text', { onclick: s.back }, '‹ Back')),
@@ -486,7 +731,7 @@ function review(s) {
 function appHead(a) {
   const kind = a.ios ? 'iPhone or iPad app' : isIntel(a) ? 'Made for Intel, runs through Rosetta' : null;
   return h('header.head', {}, icon(a, true), h('div', {}, h('h1', {}, a.name),
-    h('p.soft', {}, [a.version && 'Version ' + a.version, a.trashed ? 'In the Trash' : used(a)].filter(Boolean).join(' · '), kind && h('span.tag', {}, kind))));
+    h('p.soft', {}, a.trashed && !a.loose ? 'In the Trash' : describe(a), kind && h('span.tag', {}, kind))));
 }
 
 function storage(groups, chosen, picked) {
@@ -536,7 +781,7 @@ function group(c, fs, chosen, changed, syncs, title) {
 // ---------- removing ----------
 
 async function confirmRemoval(s, picked, keepsApp) {
-  const documents = picked.some((f) => f.note?.startsWith('Contains documents')), whole = s.app && !keepsApp && !s.app.trashed;
+  const documents = picked.some((f) => f.note?.startsWith('Contains documents')), whole = s.app && !keepsApp && (!s.app.trashed || s.app.loose);
   const passwords = whole && s.secrets?.length > 0 && tick(`Also delete ${count(s.secrets.length, 'password')} it saved. Passwords don’t go to the Trash, so this can’t be undone.`);
   const n = `${count(picked.length, 'item')} (${bytes(total(picked))})`, gone = s.key === 'clean:trash';
   const ok = await sheet(gone ? 'Delete these for good?' : whole ? `Uninstall ${s.name}?` : 'Move these to the Trash?', [
@@ -548,7 +793,12 @@ async function confirmRemoval(s, picked, keepsApp) {
     passwords?.el,
   ], [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']]);
   if (!ok) return;
-  const req = { key: s.key, paths: picked.map((f) => f.path), passwords: !!passwords?.box?.checked };
+  return carryOut(s, picked, { whole, gone, keepsApp, passwords: !!passwords?.box?.checked });
+}
+
+// carryOut removes what was decided on, and shows how it went.
+async function carryOut(s, picked, { whole, gone, keepsApp, passwords }) {
+  const req = { key: s.key, paths: picked.map((f) => f.path), passwords: !!passwords };
   let r;
   try { r = await removal(whole ? `Uninstalling ${s.name}` : gone ? 'Deleting' : 'Moving to the Trash', req, s); }
   catch (e) { review(s); return tell('Nothing changed', e.message); }
@@ -560,7 +810,7 @@ async function confirmRemoval(s, picked, keepsApp) {
 }
 
 // refreshApps follows up on a removal in the background.
-const refreshApps = () => loadApps().then(checkStatus).then(() => { follow(); if (state.view === 'apps' && !state.job) renderApps(); }).catch(() => {});
+const refreshApps = () => loadApps().then(checkStatus).then(() => { follow(); if (state.view === 'home' && !state.job) renderHome(); }).catch(() => {});
 
 // deleted goes back to where files were chosen, and says how it went.
 async function deleted(r, back) {
@@ -642,7 +892,7 @@ function result(d) {
     } catch (e) { state.working = false; refresh(); tell('Nothing more was removed', e.message); }
   };
   show([
-    h('div.back', {}, h('button.text', { onclick: d.back ?? (() => go('apps')) }, d.back ? '‹ Back' : '‹ Apps')),
+    h('div.back', {}, h('button.text', { onclick: d.back ?? (() => go('home')) }, '‹ Back')),
     h('header.head', {}, clean && MARK(true), h('div', {},
       h('h1', {}, r.error ? 'Stopped part-way' : d.keepsApp ? `Files of ${d.name} were removed` : `${d.name} is gone`),
       h('p.soft', {}, r.gone === r.all ? `${count(r.all, 'item')} removed, and each one checked.` : `${r.gone} of ${count(r.all, 'item')} removed.`))),
@@ -671,16 +921,16 @@ async function scanPicked(apps) {
   renderSidebar();
   const scans = [];
   for (const [i, a] of apps.entries()) {
-    const s = await watch(`Scanning ${a.name} (${i + 1} of ${apps.length})`, a, 'scan', { path: a.path }, () => go('apps'));
+    const s = await watch(`Scanning ${a.name} (${i + 1} of ${apps.length})`, a, 'scan', { path: a.path }, () => go('home'));
     if (!s) return;
     scans.push({ ...s, name: a.name, app: a, picked: s.findings.filter((f) => f.selected) });
   }
-  if (scans.length === 1) { state.picked.clear(); return review({ ...scans[0], back: () => go('apps') }); }
+  if (scans.length === 1) { state.picked.clear(); return review({ ...scans[0], back: () => go('home') }); }
   // Two apps being removed together may both claim a file; it goes with the first.
   const seen = new Set();
   for (const s of scans) s.picked = s.picked.filter((f) => !seen.has(f.path) && seen.add(f.path));
   const sum = scans.reduce((n, s) => n + total(s.picked), 0);
-  show([h('div.back', {}, h('button.text', { onclick: () => go('apps') }, '‹ Back')), h('h1', {}, `Uninstall ${count(scans.length, 'app')}`),
+  show([h('div.back', {}, h('button.text', { onclick: () => go('home') }, '‹ Back')), h('h1', {}, `Uninstall ${count(scans.length, 'app')}`),
     h('p.lede', {}, 'Each app and everything that is certainly its own goes to the Trash. Anything doubtful stays, and you can decide about it afterwards.'),
     scans.flatMap((s) => (s.warnings ?? []).map((w) => h('p.warning', {}, `${s.name}: ${w}`))),
     h('div.card', {}, scans.map((s) => h('div.cell', {}, icon(s.app), h('div', {}, h('h3', {}, s.name),
@@ -712,40 +962,12 @@ function results(done) {
   const went = done.filter((d) => d.record), fine = went.filter((d) => !d.record.error);
   const say = ({ record: r, left, error }) => (!r ? error : r.error ? sentence(r.error) : (r.gone === r.all ? `${count(r.all, 'item')} removed. ` : `${r.gone} of ${count(r.all, 'item')} removed. `)
     + (left?.findings.length ? `${count(left.findings.length, 'item')} left for you to decide.` : 'Searched again: nothing is left.'));
-  show([h('div.back', {}, h('button.text', { onclick: () => go('apps') }, '‹ Apps')), h('h1', {}, `${fine.length} of ${count(done.length, 'app')} removed`), h('p.lede', {}, 'Each app was searched for again afterwards.'),
+  show([h('div.back', {}, h('button.text', { onclick: () => go('home') }, '‹ Back')), h('h1', {}, `${fine.length} of ${count(done.length, 'app')} removed`), h('p.lede', {}, 'Each app was searched for again afterwards.'),
     h('div.card', {}, went.length > 0 && inTrash(went.map((d) => d.record), (now) => results(done.map((d) => (d.record ? { ...d, record: now[went.indexOf(d)] } : d)))),
       done.map((d) => h('div.cell', { 'data-name': d.name }, d.record && !d.record.error && d.record.gone === d.record.all && !d.left?.findings.length ? MARK() : null,
         h('div', {}, h('h3', {}, d.name), h('p', {}, say(d))),
         d.record && h('button.btn', { 'aria-label': 'Details of ' + d.name, onclick: () => result({ ...d, back: () => results(done) }) }, 'Details')))),
   ]);
-}
-
-// ---------- leftovers ----------
-
-async function renderLeftovers() {
-  const slot = h('div', {}, section('Files without an app', h('div.cell', {}, h('span.spin'), h('div', { role: 'status' }, 'Looking…')))), past = h('div');
-  show([h('h1', {}, 'Leftovers'), h('p.lede', {}, 'Files from apps that are no longer on this Mac.'), notices(), slot, past]);
-  api('removed').then((rs) => {
-    if (past.isConnected && rs.length) past.replaceChildren(...section('Apps you removed with Extirpate', rs.map((r) => cell(r.name, new Date(r.when).toLocaleDateString(undefined, { dateStyle: 'medium' }) + (r.held ? ` · ${bytes(r.held)} still in the Trash` : ''),
-      h('button.btn', { 'aria-label': 'Search again for ' + r.name, onclick: () => scanAgain(r) }, 'Search Again')))));
-  }).catch(() => {});
-  const { groups: found, complete } = await api('orphans');
-  const groups = found.filter((o) => !state.status.trashed.some((a) => a.bundleId === o.id)); // those are listed above
-  if (!slot.isConnected) return;
-  slot.replaceChildren(...section('Files without an app', groups.length ? groups.map((o) => h('div.cell', {}, h('div', {}, h('h3.path', {}, o.id), h('p', {}, count(o.findings.length, 'item'))),
-    h('span.num.soft', {}, bytes(o.size)), h('button.btn', { 'aria-label': 'Review ' + o.id, onclick: () => review({ key: 'gone:' + o.id, name: o.id, findings: o.findings, back: () => go('leftovers'),
-      title: o.id, intro: 'No app on this Mac uses this name. A command-line tool might, so leave anything you recognize.' }) }, 'Review')))
-    : h('div.cell', {}, MARK(), h('div', {}, 'Every app file found belongs to an app you still have.'))));
-  if (!complete) slot.append(h('p.note', {}, 'Spotlight is off, so some apps may have been overlooked. Look closely.'));
-}
-
-async function scanAgain(r) {
-  try {
-    const s = await watch(`Searching again for ${r.name}`, null, 'recheck', { id: r.id }, () => go('leftovers'));
-    if (!s) return;
-    review({ ...s, name: r.name, back: () => go('leftovers'), title: s.findings.length ? `Still here from ${r.name}` : `Nothing is left of ${r.name}`,
-      intro: s.findings.length ? 'You left these last time, or they came back since.' : `Went through ${count(s.looked, 'item')} on this Mac.` });
-  } catch (e) { await go('leftovers'); tell('Could not search again', e.message); }
 }
 
 // ---------- settings ----------
@@ -789,137 +1011,16 @@ async function renderAccess() {
   await check();
 }
 
-// ---------- storage ----------
-
-const KIND = {
-  apps: 'Apps', appdata: 'App data', documents: 'Documents', media: 'Photos, music and films', downloads: 'Downloads', clutter: 'Caches, logs and Trash',
-  developer: 'Developer', other: 'Other files', system: 'macOS', hidden: 'System data',
-};
-const ABOUT = {
-  apps: 'The apps themselves.', appdata: 'What apps keep in your Library. Uninstall an app to remove what belongs to it.', documents: 'Files in your home folder, and those kept in iCloud and other synced folders.',
-  media: 'Your Movies, Music and Pictures folders.', downloads: 'What you downloaded.', clutter: 'Mostly things that are made again when needed.', developer: 'Xcode, simulators and command-line tools.',
-  other: 'Everything that fits nowhere else.', system: 'macOS itself and its working files. Your Mac needs all of it.', hidden: 'macOS counts this space but shows it to no app: snapshots, search indexes and other accounts.',
-};
-
-// diskBar draws the whole disk, used and free. choose is called with a kind.
-function diskBar(d, choose, on) {
-  // Finder counts what macOS clears by itself as available, so this does too.
-  const spare = d.spare ?? 0, free = d.free + spare, known = d.shares ?? { system: d.system, other: d.total - free - d.system };
-  const shown = Object.keys(KIND).filter((k) => known[k] > 0).map((k) => [k, d.shares ? KIND[k] : k === 'system' ? 'macOS' : 'Everything else', known[k]]);
-  if (spare > 1e8) shown.push(['spare', 'Cleared when needed', spare]);
-  shown.push(['free', 'Free', d.free]);
-  const can = (k) => choose && d.shares && KIND[k];
-  const light = (k) => (e) => { for (const el of e.currentTarget.closest('.disk').querySelectorAll('[data-kind]')) el.classList.toggle('dim', !!k && el.dataset.kind !== k); };
-  const bar = h('div.bar.tall', { role: 'img', 'aria-label': shown.map(([, name, n]) => `${name} ${bytes(n)}`).join(', ') }, shown.map(([k, name, n]) => {
-    const share = 100 * n / d.total, part = h('i.d-' + k + (on && on !== k ? '.off' : ''), { 'data-kind': k, onclick: can(k) && (() => choose(k)), onmouseenter: light(k),
-      onmousemove: (e) => hint(e, `${name}: ${bytes(n)}, ${share < 1 ? 'less than 1' : Math.round(share)}%`), onmouseleave: (e) => { tip.hidden = true; light(null)(e); } });
-    part.style.flex = `${n} 1 0`;
-    return part;
-  }));
-  return h('div.disk', {}, h('div.sums', {}, h('p.total.num', {}, bytes(d.total - free) + ' ', h('small.soft', {}, `used of ${bytes(d.total)}`)), h('p.total.num', {}, bytes(free) + ' ', h('small.soft', {}, 'available'))), bar,
-    h('div.legend', {}, shown.map(([k, name, n]) => h((can(k) ? 'button' : 'span') + '.key' + (on === k ? '.on' : ''), { 'data-kind': k, 'aria-pressed': can(k) ? String(on === k) : null, onclick: can(k) && (() => choose(k)), onmouseenter: light(k), onmouseleave: light(null) },
-      h('i.dot.d-' + k), h('span', {}, name), h('span.soft.num', {}, bytes(n))))));
-}
-
-async function renderStorage() {
-  if (state.disk?.shares) storagePage(); // at once, and then with the latest numbers
-  const d = await api('disk');
-  if (state.view !== 'storage' || state.job) return;
-  const had = state.disk?.shares;
-  state.disk = d;
-  if (d.shares) { if (had) drawDisk(); else storagePage(); return; }
-  if (state.status.access !== 'off') return measure();
-  show([h('h1', {}, 'Storage'), h('div.card.pad', {}, diskBar(d)),
-    section('Before looking inside', cell('Turn on Full Disk Access first', 'Without it macOS asks about one folder after another, and some are left out.', h('button.btn', { onclick: measure }, 'Look Anyway'), h('button.btn.main', { onclick: () => go('access') }, 'Turn It On…')))]);
-}
+// ---------- measuring ----------
 
 async function measure() {
   try {
-    const m = await watch('Measuring your disk', null, 'disk/measure', {}, () => go('apps'));
-    if (m) { state.disk = m; if (state.view === 'storage') storagePage(); }
+    const m = await watch('Measuring your disk', null, 'disk/measure', {}, () => go('home'));
+    if (m) { state.disk = m; go('home'); follow(); }
   } catch (e) { problem('Could not measure the disk', e); }
 }
 
-const openPlace = (path, from) => { const slot = $('inside'); return slot && browse(slot, path, from).catch((e) => tell('Could not open that', e.message)); };
-
-function storagePage() {
-  const d = state.disk, inside = h('div', { id: 'inside' }), clear = h('div');
-  show([h('header.title', {}, h('div', {}, h('h1', {}, 'Storage'), h('p.lede', {}, 'Everything on your startup disk. Click a color or a block to look inside.')),
-    h('button.btn', { onclick: () => { state.disk = null; measure(); } }, 'Measure Again')),
-  h('div.card.pad', { id: 'disk' }), inside, clear,
-  d.hidden.length > 0 && h('p.note', { title: d.hidden.slice(0, 40).join('\n') }, `${count(d.hidden.length, 'folder')} could not be opened, because ${d.hidden.length === 1 ? 'it belongs' : 'they belong'} to macOS or another account. That space counts as System data.`),
-  d.snapshots > 0 && h('p.note', {}, `Time Machine keeps ${count(d.snapshots, 'recent copy', 'recent copies')} of this disk. Deleted files can stay in them for up to a day, so free space may grow a little later.`)]);
-  drawDisk();
-  browse(inside, state.folder ?? d.root).catch((e) => { inside.replaceChildren(h('p.warning', {}, e.message)); });
-  easy(clear).catch(() => {});
-}
-
-// easy lists things that can usually go.
-async function easy(slot) {
-  const groups = await api('disk/cleanup'), back = () => go('storage');
-  if (!slot.isConnected || !groups.length) return;
-  slot.replaceChildren(...section('Easy to clear', groups.map((g) => h('div.cell', {}, h('div', {}, h('h3', {}, g.title), h('p', {}, `${g.text} ${count(g.items.length, 'item')}.`)),
-    h('span.num.soft', {}, bytes(g.size)), h('button.btn', { 'aria-label': 'Review ' + g.title, onclick: () => review({ key: 'clean:' + g.id, name: g.title, title: g.title, findings: g.items, files: true, back, intro: g.text + ' Nothing is ticked until you tick it.' }) }, 'Review')))));
-}
-
-const FOLDER = 'M2.5 5.5h5l1.6 2h8.4v8.5h-15z', FILE = 'M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15';
-
-// placeName is what the crumbs and the map call a folder.
-const placeName = (p) => (!p ? '' : p === state.disk.root ? 'Startup disk' : p === state.disk.home ? 'Home' : p.endsWith('/.Trash') ? 'Trash' : p.startsWith('kind:') ? KIND[p.slice(5)] : p === 'macos:' ? state.disk.os || 'macOS' : p.slice(p.lastIndexOf('/') + 1));
-
-// Only what can't be opened either is marked with a lock.
-const locked = (e) => e.why && (!e.open || e.kind === 'system');
-const STANDARD = /choose something inside/;
-const nameOf = (e) => (e.path?.startsWith('/') && ['Home', 'Trash'].includes(placeName(e.path)) ? placeName(e.path) : e.name);
-
-let latest = 0;
-async function browse(slot, path, from) {
-  const turn = ++latest, root = state.disk.root;
-  tip.hidden = true;
-  const f = await api('disk/look', { path }).catch((e) => { if (path === root) throw e; return api('disk/look', { path: root }); });
-  if (turn !== latest || !slot.isConnected) return; // another folder was opened since
-  const before = state.folder;
-  state.folder = f.path;
-  const kind = f.path.startsWith('kind:') && f.path.slice(5);
-  drawDisk();
-  const crumb = (p, last) => (last ? h('b', {}, placeName(p)) : h('button.text', { onclick: () => openPlace(p) }, placeName(p)));
-  const trail = [root];
-  if (kind || f.path === 'macos:') trail.push(f.path);
-  else if (f.path !== root) f.path.slice(root.length).split('/').filter(Boolean).reduce((at, name) => { const p = at.replace(/\/$/, '') + '/' + name; if (p + '/' !== state.disk.home.slice(0, p.length + 1)) trail.push(p); return p; }, root);
-  const up = trail.at(-2);
-  const remove = async (e) => {
-    try {
-      const { key, finding } = await api('disk/pick', { path: e.path }), gone = e.path.includes('/.Trash/');
-      if (!await sheet(gone ? `Delete “${e.name}” for good?` : `Move “${e.name}” to the Trash?`, `${bytes(finding.size)}, ${count(e.files, 'file')}. It is at ${finding.display}.` + (gone ? ' This can’t be undone.' : ''), [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']])) return;
-      await deleted(await removal(gone ? 'Deleting' : 'Moving to the Trash', { key, paths: [e.path] }, { name: e.name }), () => go('storage'));
-    } catch (err) { if (!slot.isConnected) await go('storage'); tell('Nothing changed', err.message); }
-  };
-  const row = (e) => {
-    const owner = e.owner && state.apps?.find((x) => x.path === e.owner.path), mineToo = owner && !owner.system && !owner.nested, real = e.path.startsWith('/');
-    const pic = e.kind === 'system' && !real ? apple() : owner && (e.app || e.why) ? icon(owner) : e.app ? icon({ path: e.path, name: e.name }) : h('span.icon.sheet.d-' + e.kind, { 'aria-hidden': 'true' }, glyph(e.open ? FOLDER : FILE));
-    const about = e.app && mineToo ? count(e.files, 'file') : owner && e.path !== owner.path ? `Belongs to ${owner.name}` : e.why && !(e.open && (STANDARD.test(e.why) || nameOf(e) === 'Trash')) ? sentence(e.why) : count(e.files, 'file');
-    const part = h('i.d-' + e.kind), what = h('p', {}, about);
-    part.style.width = Math.max(1, 100 * e.size / f.size) + '%';
-    return h('div.cell.item', {}, pic, h('div', {}, e.open ? h('button.text.path', { onclick: () => openPlace(e.path) }, nameOf(e)) : h('div.path', {}, nameOf(e)), what),
-      real && reveal(e.path), h('span.meter', { 'aria-hidden': 'true' }, part), h('b.num', {}, bytes(e.size)),
-      h('span.act', {}, mineToo && (e.app || e.why) ? h('button.btn', { 'aria-label': `Uninstall ${owner.name}`, onclick: () => openApp(owner) }, 'Uninstall…')
-        : locked(e) ? lock(sentence(e.why)) : e.why ? h('button.round', { 'aria-label': 'Open ' + nameOf(e), onclick: () => openPlace(e.path) }, glyph('M8 4.5l5.5 5.5L8 15.5')) : h('button.btn', { 'aria-label': 'Remove ' + e.name, onclick: () => remove(e) }, 'Remove…')));
-  };
-  const list = h('div.card'), FEW = 12;
-  const fill = (n) => list.replaceChildren(...f.entries.slice(0, n).map(row),
-    ...(f.entries.length > n ? [h('div.cell', {}, h('button.text', { onclick: () => fill(300) }, `Show ${Math.min(f.entries.length, 300) - n} more`))] : []),
-    ...(f.rest > 1e5 && f.entries.length <= n ? [cell('Everything smaller', 'Too small to list one by one', h('b.num', {}, bytes(f.rest)), h('span.act'))] : []),
-    ...(!f.entries.length && f.rest <= 1e5 ? [h('div.cell', {}, h('div', {}, 'Nothing larger than 1 MB is in here.'))] : []));
-  fill(FEW);
-  // The map keeps its place on the page, so opening a folder moves nothing.
-  const [head, map] = slot.querySelector('.map') ? slot.children : [h('div.crumbs'), h('div.map', { role: 'group' })];
-  head.replaceChildren(h('button.round', { disabled: !up, 'aria-label': 'Go up', title: up ? 'Back to ' + placeName(up) : null, onclick: () => openPlace(up) }, glyph('M12 4.5 6.5 10l5.5 5.5')),
-    h('span', {}, trail.map((p, i) => [i > 0 && ' › ', crumb(p, i === trail.length - 1)])), h('b.num', {}, bytes(f.size)));
-  const about = h('p.note', { id: 'about' }, kind ? ABOUT[kind] : f.path === 'macos:' ? ABOUT.system : 'Blocks are as large as what they hold. Those with a lock can’t be removed, because macOS or an app needs them.');
-  if (!map.isConnected) slot.replaceChildren(head, map, about, list);
-  else { slot.children[2].replaceWith(about); slot.children[3].replaceWith(list); }
-  treemap(map, f, from, before);
-}
+// ---------- the map ----------
 
 // squares cuts a rectangle into pieces whose areas match the sizes, as close
 // to squares as possible. items are sorted, largest first.
@@ -960,7 +1061,7 @@ function treemap(map, f, from, before) {
   const items = f.entries.slice(0, 60).filter((e) => e.size > 0), others = f.size - items.reduce((n, e) => n + e.size, 0);
   if (others > 1e5) items.push({ name: 'Everything smaller', size: others, kind: 'free' });
   items.sort((a, b) => b.size - a.size);
-  map.setAttribute('aria-label', 'Sizes in ' + placeName(f.path));
+  map.setAttribute('aria-label', 'Sizes in ' + (f.trail?.at(-1)?.name ?? 'this Mac'));
   const layer = () => {
     const W = map.wide = map.clientWidth, H = map.clientHeight, to = h('div.layer'), GAP = 3, HEAD = 27;
     map.high = H;
@@ -969,17 +1070,18 @@ function treemap(map, f, from, before) {
       const wide = w - GAP, high = t - GAP;
       if (wide < 2 || high < 2) continue;
       const named = wide > 58 && high > 24, tall = high > 44, name = nameOf(e);
-      const tile = place(h((e.open ? 'button' : 'div') + '.tile.d-' + e.kind, { 'data-path': e.path, 'aria-label': `${name}, ${bytes(e.size)}`, onclick: e.open && (() => openPlace(e.path, tile)) }), l, u, wide, high);
-      tile.tip = [`${name}: ${bytes(e.size)}`, e.owner && !e.app && `Belongs to ${e.owner.name}`].filter(Boolean).join('\n');
+      const tile = place(h((e.open ? 'button' : 'div') + '.tile.d-' + e.kind, { 'data-path': e.path, 'aria-label': `${name}, ${bytes(e.size)}`, onclick: e.open && (() => openPlace(target(e), tile)) }), l, u, wide, high);
+      if (e.path) tile.entry = e;
+      tile.tip = [`${name}: ${bytes(e.size)}`, e.owner && !f.owner && `Belongs to ${e.owner.name}`, e.path && 'Right-click for more'].filter(Boolean).join('\n');
       const inner = named && e.kids?.length > 0 && wide > 90 && high > 76;
-      if (named) tile.append(h('span.label' + (inner || !tall ? '.line' : ''), {}, h('b', {}, name), h('span.num', {}, bytes(e.size)), locked(e) && !e.owner && wide > 150 && lock('Can’t be removed')));
+      if (named) tile.append(h('span.label' + (inner || !tall ? '.line' : ''), {}, h('b', {}, name), h('span.num', {}, bytes(e.size)), locked(e) && wide > 150 && lock('Can’t be removed')));
       if (inner) {
         const kids = [...e.kids], rest = e.size - kids.reduce((n, k) => n + k.size, 0), iw = wide - 10, ih = high - HEAD - 5;
         if (rest > 0) kids.push({ size: rest, kind: e.kind, rest: true });
         kids.sort((a, b) => b.size - a.size);
         for (const [k, kl, ku, kw, kt] of squares(kids, iw + 2, ih + 2)) {
           if (kw < 5 || kt < 5) continue;
-          const kid = place(h('span.kid.d-' + k.kind + (k.rest ? '.rest' : ''), {}, kw > 56 && kt > 22 && !k.rest && h('span', {}, k.name)), kl + 5, ku + HEAD, kw - 2, kt - 2);
+          const kid = place(h('span.kid.d-' + (isSoft(e) || e.kind === 'yours' ? e.kind : k.kind) + (k.rest ? '.rest' : ''), {}, kw > 56 && kt > 22 && !k.rest && h('span', {}, k.name)), kl + 5, ku + HEAD, kw - 2, kt - 2);
           if (!k.rest) kid.tip = `${k.name}: ${bytes(k.size)}\nin ${name}`;
           tile.append(kid);
         }
@@ -1044,7 +1146,7 @@ function quit() {
 
 // ---------- start ----------
 
-const PAGES = { apps: renderApps, storage: renderStorage, access: renderAccess, leftovers: renderLeftovers, settings: renderSettings };
+const PAGES = { home: renderHome, access: renderAccess, settings: renderSettings };
 
 async function go(view) {
   if (state.working) return;
@@ -1065,7 +1167,7 @@ function openPath(path) {
 async function receive(m) {
   if (state.working || dialog.open) return;
   if (m.open) return openPath(m.open);
-  if (m.command === 'find') { if (state.view !== 'apps') await go('apps'); $('search')?.focus(); }
+  if (m.command === 'find') { if (state.view !== 'home') await go('home'); $('search')?.focus(); }
   if (m.command === 'settings') go('settings');
   if (m.command === 'uninstall') uninstallSelf();
   if (m.command === 'rescan') { if (state.app) openApp(state.app, true); else scanAll(true); }
@@ -1086,7 +1188,7 @@ setInterval(() => { if (!state.working && !state.job && !dialog.open) checkStatu
 
 (async () => {
   renderSidebar();
-  renderApps();
+  renderHome();
   api('disk').then((d) => { state.disk ??= d; drawDisk(); }).catch(() => {});
   try {
     const first = await checkStatus();
@@ -1095,7 +1197,7 @@ setInterval(() => { if (!state.working && !state.job && !dialog.open) checkStatu
     await checkStatus(); // apps in the Trash are judged against the list of apps
     // The first scan waits for Full Disk Access, or for a decision against it.
     if (state.survey.finished || state.survey.running || first.access !== 'off') await scanAll();
-    if (state.view === 'apps') renderApps();
+    if (state.view === 'home') renderHome();
     if (first.open) openPath(first.open);
   } catch (e) { problem('Something went wrong', e); }
 })();

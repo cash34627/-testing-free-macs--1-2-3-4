@@ -101,11 +101,19 @@ func (e *Env) Catalog() *Catalog {
 		paths = append(paths, p)
 	}
 	c.Spotlight = err == nil && len(strings.TrimSpace(string(out))) > 0
-	if !c.Spotlight && e.FullDiskAccess() { // look for them ourselves
-		for _, p := range e.homeApps() {
-			if !known[p] {
-				paths = append(paths, p)
-			}
+	// Spotlight leaves out folders it was told to, or has not got to yet, so
+	// look ourselves too, and remember what measuring the disk came across.
+	more := e.seenApps()
+	if e.FullDiskAccess() {
+		more = append(more, e.homeApps()...)
+	}
+	for _, p := range paths {
+		known[p] = true
+	}
+	for _, p := range more {
+		if !known[p] && exists(p) {
+			known[p] = true
+			paths = append(paths, p)
 		}
 	}
 	found := make([]*App, len(paths))
@@ -115,7 +123,7 @@ func (e *Env) Catalog() *Catalog {
 		switch {
 		case a == nil || a.BundleID == BundleID:
 		case e.isStrayCopy(a.Path) || (inside(a.Path, e.P("/Users/Shared")) && !strings.Contains(a.Path, "/.")):
-			a.Stray = true
+			a.Stray, a.Disk = true, e.diskOf(a.Path)
 			c.Apps = append(c.Apps, a)
 			strays = append(strays, a)
 		default:

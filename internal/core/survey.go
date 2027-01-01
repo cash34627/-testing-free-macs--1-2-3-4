@@ -21,8 +21,16 @@ type Footprint struct {
 	Unsure   int64              `json:"unsure,omitempty"`
 	When     time.Time          `json:"when"`
 	Changed  time.Time          `json:"changed"` // the app, when it was scanned
-	// Own are the paths that were counted, besides the app.
-	Own []string `json:"own,omitempty"`
+	// Own is what was counted, besides the app, and Maybe what was not.
+	Own   []Piece  `json:"own,omitempty"`
+	Maybe []string `json:"maybe,omitempty"`
+}
+
+// Piece is one file or folder of an app.
+type Piece struct {
+	Path string   `json:"path"`
+	Cat  Category `json:"cat"`
+	Size int64    `json:"size"`
 }
 
 func (f *Footprint) Total() int64 { return f.App + f.Files }
@@ -36,11 +44,12 @@ func Sum(a *App, r *Report) *Footprint {
 			f.App = x.Size
 		case x.Confidence == Possible:
 			f.Unsure += x.Size
+			f.Maybe = append(f.Maybe, x.Path)
 			continue
 		default:
 			f.Files += x.Size
 			f.Items++
-			f.Own = append(f.Own, x.Path)
+			f.Own = append(f.Own, Piece{x.Path, x.Category, x.Size})
 		}
 		f.Parts[x.Category] += x.Size
 	}
@@ -93,11 +102,12 @@ type Ledger struct {
 	Access   string                `json:"access"`   // whether macOS let us see everything
 	Finished time.Time             `json:"finished"` // when every app had been scanned
 	Apps     map[string]*Footprint `json:"apps"`
+	Loose    []*Loose              `json:"loose"`
 
 	mu sync.Mutex
 }
 
-const ledgerFormat = 2 // 1 left out folders that hold an app of their own
+const ledgerFormat = 3 // 1 left out folders that hold an app of their own, 2 had no loose software
 
 func (e *Env) ledgerFile() string { return filepath.Join(e.supportDir(), "sizes.json") }
 
@@ -151,6 +161,52 @@ func (l *Ledger) Drop(path string) {
 	l.mu.Lock()
 	delete(l.Apps, path)
 	l.mu.Unlock()
+}
+
+// SetLoose replaces the list of software without an app.
+func (l *Ledger) SetLoose(list []*Loose) {
+	l.mu.Lock()
+	l.Loose = list
+	l.mu.Unlock()
+}
+
+// Strays returns the software without an app.
+func (l *Ledger) Strays() []*Loose {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]*Loose{}, l.Loose...)
+}
+
+// Settle takes out what is no longer on the disk.
+func (l *Ledger) Settle() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	still := func(list []Piece) (out []Piece) {
+		for _, x := range list {
+			if exists(x.Path) {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	for p, f := range l.Apps {
+		if own := still(f.Own); len(own) != len(f.Own) {
+			now := *f
+			now.Own, now.Files, now.Items = own, 0, len(own)
+			for _, x := range own {
+				now.Files += x.Size
+			}
+			l.Apps[p] = &now
+		}
+	}
+	var left []*Loose
+	for _, x := range l.Loose {
+		now := *x
+		if now.Parts = still(x.Parts); len(now.Parts) > 0 {
+			left = append(left, &now)
+		}
+	}
+	l.Loose = left
 }
 
 // Expire makes every app due for another scan, while still showing its size.

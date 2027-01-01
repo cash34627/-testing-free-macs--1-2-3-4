@@ -38,8 +38,13 @@ func (s *Server) surveyState() surveyAnswer {
 	out := surveyAnswer{Now: []string{}, Sizes: s.ledger.All()}
 	for p, f := range out.Sizes {
 		short := *f
-		short.Own = nil // nobody needs those on screen
+		short.Own, short.Maybe = nil, nil // nobody needs those on screen
 		out.Sizes[p] = &short
+	}
+	for _, l := range s.ledger.Strays() {
+		f := l.Footprint()
+		f.Own = nil
+		out.Sizes[f.Path] = f
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,6 +146,7 @@ func (s *Server) surveying(ctx context.Context, r *run, all bool) {
 	})
 	if err == nil {
 		s.ledger.Ended()
+		s.gather()
 	}
 	s.env.SaveLedger(s.ledger)
 }

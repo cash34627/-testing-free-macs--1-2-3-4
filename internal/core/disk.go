@@ -108,6 +108,7 @@ type DiskMap struct {
 	Root   *Node
 	Hidden []string // folders macOS would not open
 	Large  []string
+	Apps   []string // every app that was come across
 	When   time.Time
 
 	env    *Env
@@ -136,6 +137,7 @@ type walker struct {
 	links  map[uint64]bool
 	hidden []string
 	large  []string
+	apps   []string
 	tell   func(files, bytes int64)
 }
 
@@ -177,7 +179,9 @@ func (e *Env) Measure(ctx context.Context, tell func(files, bytes int64)) (*Disk
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	m := &DiskMap{Root: root, assets: assets, Hidden: w.hidden, Large: w.large, When: time.Now(), env: e}
+	sort.Strings(w.apps)
+	e.sawApps(w.apps)
+	m := &DiskMap{Root: root, assets: assets, Hidden: w.hidden, Large: w.large, Apps: w.apps, When: time.Now(), env: e}
 	sort.Strings(m.Hidden)
 	return m, nil
 }
@@ -220,6 +224,11 @@ func (w *walker) visit(p string, info fs.FileInfo, inBundle bool) *Node {
 		w.mu.Unlock()
 	}
 	bundle := inBundle || isBundle(p)
+	if bundle && !inBundle && strings.EqualFold(filepath.Ext(p), ".app") {
+		w.mu.Lock()
+		w.apps = append(w.apps, p)
+		w.mu.Unlock()
+	}
 	kids := make([]*Node, len(entries))
 	var wg sync.WaitGroup
 	for i, en := range entries {
@@ -301,6 +310,12 @@ func (m *DiskMap) find(p string) []*Node {
 	}
 	return path
 }
+
+// Stray lists the apps that were found in places of the person's own.
+func (m *DiskMap) Stray() []string { return m.env.seenApps() }
+
+// Size is what something takes up, or nothing if it is not on the map.
+func (m *DiskMap) Size(p string) int64 { return m.size(p) }
 
 func (m *DiskMap) size(p string) int64 {
 	m.mu.Lock()
@@ -392,12 +407,14 @@ type Entry struct {
 	// Owner is the app that this belongs to, if that is known.
 	Owner *Owner `json:"owner,omitempty"`
 	Kids  []Tile `json:"kids,omitempty"` // the largest things inside
+	Known bool   `json:"known"`          // false while its size is not
 }
 
 // Owner names an app by its path.
 type Owner struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Fixed bool   `json:"fixed,omitempty"` // can't be uninstalled
 }
 
 // Tile is a small preview of something inside an entry.
@@ -413,6 +430,8 @@ type Folder struct {
 	Size    int64   `json:"size"`
 	Entries []Entry `json:"entries"`
 	Rest    int64   `json:"rest"` // files too small to list
+	Owner   *Owner  `json:"owner,omitempty"`
+	Trail   []Crumb `json:"trail"`
 }
 
 // mainKind is the kind that takes up the most space in a folder.

@@ -19,7 +19,7 @@ import (
 const (
 	AppName  = "Extirpate"
 	BundleID = "app.extirpate.Extirpate"
-	Version  = "5.0.0"
+	Version  = "6.0.0"
 )
 
 // Env is everything the engine knows about the machine. Root is "/" in
@@ -53,6 +53,9 @@ type Env struct {
 	Space func(path string) (total, free int64)
 	// Detach starts a process that outlives this one.
 	Detach func(cmd *exec.Cmd) error
+
+	seenMu sync.Mutex
+	seen   []string // apps that measuring the disk came across
 
 	tempOnce sync.Once
 	temps    []string
@@ -100,6 +103,25 @@ func limit(tool string) time.Duration {
 		return 5 * time.Minute
 	}
 	return 45 * time.Second
+}
+
+// sawApps remembers apps in places of the person's own.
+func (e *Env) sawApps(paths []string) {
+	var keep []string
+	for _, p := range paths {
+		if e.isStrayCopy(p) {
+			keep = append(keep, p)
+		}
+	}
+	e.seenMu.Lock()
+	e.seen = keep
+	e.seenMu.Unlock()
+}
+
+func (e *Env) seenApps() []string {
+	e.seenMu.Lock()
+	defer e.seenMu.Unlock()
+	return append([]string{}, e.seen...)
 }
 
 // P maps an absolute macOS path onto the environment's root.

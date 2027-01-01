@@ -85,10 +85,26 @@ func (s *Server) measure(r *http.Request) (any, error) {
 		}
 		s.mu.Unlock()
 		if same {
+			for _, p := range m.Stray() { // apps that nothing had told of before
+				if _, _, err := s.find(p); err != nil {
+					s.survey(false)
+					break
+				}
+			}
 			return s.diskNow(r)
 		}
 		time.Sleep(200 * time.Millisecond) // something was removed meanwhile, so the map is out of date
 	}
+}
+
+// world puts together what is known about this Mac right now.
+func (s *Server) world() *core.World {
+	s.mu.Lock()
+	c, m, gone := s.catalog, s.disk, s.trashed
+	s.mu.Unlock()
+	w := &core.World{Env: s.env, Catalog: c, Known: s.ledger.All(), Loose: s.ledger.Strays(), Gone: gone, Map: m, Volume: s.volume(false)}
+	w.Index()
+	return w
 }
 
 func (s *Server) look(r *http.Request) (any, error) {
@@ -96,59 +112,31 @@ func (s *Server) look(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := s.measured()
-	if m == nil {
-		return nil, errors.New("measure the disk first")
+	w := s.world()
+	if req.Path == core.PlaceAll {
+		return w.All(), nil
 	}
-	var f *core.Folder
-	kind, isKind := strings.CutPrefix(req.Path, "kind:")
-	switch {
-	case isKind:
-		f = m.Largest(kind, s.volume(false), 200)
-	case req.Path == core.PlaceSystem:
-		f = core.LookSystem(s.volume(false))
-	case req.Path == s.env.Root:
-		f, err = m.Whole(s.volume(false))
-	default:
-		f, err = m.Look(req.Path)
+	if app, ok := strings.CutPrefix(req.Path, core.PlaceApp); ok {
+		return w.Inside(app)
 	}
-	if err != nil {
-		return nil, err
-	}
-	s.own(f.Entries)
-	return f, nil
+	return w.Open(req.Path)
 }
 
-// own says which app each entry belongs to, as far as the scans know.
-func (s *Server) own(entries []core.Entry) {
-	owners := map[string]*core.Owner{}
-	names := map[string]string{}
-	if c := s.current(); c != nil {
-		for _, a := range c.All() {
-			names[a.Path] = a.Name
-		}
+// gather finds the software that none of the apps accounts for. That needs
+// the scans of all apps, so it waits until there are some.
+func (s *Server) gather() {
+	s.mu.Lock()
+	c, m, gone := s.catalog, s.disk, s.trashed
+	s.mu.Unlock()
+	if t, _ := s.ledger.State(); t.IsZero() || c == nil {
+		return
 	}
-	for path, f := range s.ledger.All() {
-		if names[path] == "" {
-			continue
-		}
-		o := &core.Owner{Path: path, Name: names[path]}
-		owners[path] = o
-		for _, p := range f.Own {
-			owners[p] = o
-		}
+	size := func(string) int64 { return 0 }
+	if m != nil {
+		size = m.Size
 	}
-	for i := range entries {
-		for p := entries[i].Path; len(p) > 1; p = filepath.Dir(p) {
-			if o := owners[p]; o != nil {
-				entries[i].Owner = o
-				break
-			}
-			if !filepath.IsAbs(p) {
-				break
-			}
-		}
-	}
+	s.ledger.SetLoose(s.env.Loose(c, s.ledger.All(), gone, size))
+	s.env.SaveLedger(s.ledger)
 }
 
 func (s *Server) cleanup(*http.Request) (any, error) {

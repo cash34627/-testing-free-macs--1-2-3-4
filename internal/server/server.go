@@ -162,7 +162,6 @@ func (s *Server) handler() http.Handler {
 	}
 	api("GET /api/status", s.status)
 	api("GET /api/apps", s.apps)
-	api("GET /api/orphans", s.listOrphans)
 	api("GET /api/progress", func(*http.Request) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -283,7 +282,23 @@ func (s *Server) uninstallSelf(*http.Request) (any, error) {
 	return s.env.SelfUninstall()
 }
 
-func (s *Server) apps(*http.Request) (any, error) { return s.load().All(), nil }
+// apps lists all software: the apps, and what runs without one.
+func (s *Server) apps(*http.Request) (any, error) {
+	list := s.load().All()
+	for _, l := range s.ledger.Strays() {
+		list = append(list, l.App())
+	}
+	return list, nil
+}
+
+func (s *Server) loose(path string) *core.Loose {
+	for _, l := range s.ledger.Strays() {
+		if l.Path() == path {
+			return l
+		}
+	}
+	return nil
+}
 
 // load lists the apps on this Mac afresh.
 func (s *Server) load() *core.Catalog {
@@ -354,6 +369,10 @@ func (s *Server) scanApp(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if l := s.loose(req.Path); l != nil {
+		rep, err := s.env.ScanLoose(r.Context(), s.env.Catalog(), l, s.begin())
+		return s.offer(req.Path, l.Name, rep, err)
+	}
 	c, a, err := s.find(req.Path)
 	if err != nil {
 		return nil, err
@@ -396,19 +415,6 @@ func (s *Server) search(r *http.Request) (any, error) {
 		name = rep.Profile.Name
 	}
 	return s.offer("name:"+req.Query, name, rep, err)
-}
-
-func (s *Server) listOrphans(*http.Request) (any, error) {
-	c := s.env.Catalog()
-	list := s.env.Orphans(c)
-	s.mu.Lock()
-	for _, o := range list {
-		// Enough of a profile to look again after these are removed.
-		p := &core.Profile{Name: o.ID, BundleID: o.ID, IDs: []string{o.ID}}
-		s.scans["gone:"+o.ID] = &scan{name: "Leftovers of " + o.ID, profile: p, findings: o.Findings}
-	}
-	s.mu.Unlock()
-	return map[string]any{"groups": list, "complete": c.Spotlight}, nil
 }
 
 type removeRequest struct {
@@ -546,8 +552,9 @@ func (s *Server) exclusively(fn func() (*core.Record, error)) (any, error) {
 	s.mu.Unlock()
 	if r.Profile != nil {
 		s.ledger.Drop(r.Profile.Path)
-		s.env.SaveLedger(s.ledger)
 	}
+	s.ledger.Settle()
+	s.env.SaveLedger(s.ledger)
 	o := sum(r)
 	if err != nil {
 		o.Error = err.Error()
@@ -595,6 +602,10 @@ func (s *Server) reveal(r *http.Request) (any, error) {
 		known = true
 	}
 	s.mu.Unlock()
+	if !known {
+		_, piece := s.world().Whose(req.Path)
+		known = piece == req.Path
+	}
 	if !known || !strings.HasPrefix(req.Path, "/") {
 		return nil, errors.New("unknown file")
 	}

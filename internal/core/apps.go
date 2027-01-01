@@ -29,6 +29,9 @@ type App struct {
 	System   bool       `json:"system"`  // part of macOS
 	Nested   bool       `json:"nested"`  // inside another app's folder, or on another disk
 	LastUsed *time.Time `json:"lastUsed"`
+	Loose    bool       `json:"loose"`           // software without an app, see Loose
+	Doubt    string     `json:"doubt,omitempty"` // an app that may use it
+	Disk     string     `json:"disk,omitempty"`  // the name of another disk it is on
 
 	exec     string   // CFBundleExecutable
 	aliases  []string // other names the app is known by

@@ -1,6 +1,6 @@
 # Extirpate
 
-An uninstaller for Apple silicon Macs (macOS 13 or later). It shows how much each app really takes up, including everything it keeps elsewhere, and moves an app with all of it to the Trash. It then searches again until nothing certain is left. It also shows what fills the whole disk.
+An uninstaller for Apple silicon Macs (macOS 13 or later). One page shows everything on the disk by what it belongs to: apps with all their data, software that has no app in Applications, your own files, and macOS. Right-click any of it to uninstall the whole thing to the Trash. Extirpate then searches again until nothing certain is left.
 
 ## Install
 
@@ -20,7 +20,7 @@ Choose **Extirpate > Uninstall Extirpate…** in the menu bar, or the same butto
 
 Extirpate scans every app on the Mac once. That can take several minutes, and you can use the app or quit meanwhile; it carries on where it stopped. The sizes are saved. Later launches scan only apps that are new, were updated, or were last scanned more than an hour ago.
 
-An app's size is the app itself plus every file that would be selected if you uninstalled it. Files that only might belong to it aren't counted, but the list says how much that is. The list, the app's own page and Storage all use the same numbers.
+An app's size is the app itself plus every file that would be selected if you uninstalled it. Files that only might belong to it aren't counted, but the list says how much that is. The map, the list and the app's own page all use the same numbers.
 
 macOS itself and the apps that come with it are listed too, with a lock, because they take up space even though they can't be uninstalled.
 
@@ -52,20 +52,34 @@ Names are never matched on part of a word. If another app has an equal claim to 
 
 iCloud documents, synced folders and lines in your shell settings are listed but never touched.
 
-## Looking for what was missed
+## Everything on one page
+
+The bar, the map and the list show the same things, and add up to what is used. The sidebar narrows them down: **Apps**, **Without an App**, **Your Files**, **Everything Else** and **macOS**. Click something to look inside. **All Folders** shows the disk folder by folder instead.
+
+**Right-click** anything, or use the **…** button beside it. What belongs to an app or other software can be uninstalled as a whole from any part of it, however deep the folder is. Your own files can be moved to the Trash one by one.
+
+Apps count wherever they are: in Applications, Downloads, a folder of your own or on another disk.
+
+### Software without an app
+
+Some software keeps its data in your Library while its app was never in Applications, can't be found, or is gone already. Extirpate puts together the folders that share its name or identifier and treats them as one thing, with one size and one **Uninstall…**. It is found by:
+
+- folders in Application Support, Caches, Preferences, Containers and the like that no installed app claims
+- hidden folders in your home folder that command line tools keep, such as `.ollama`
+
+The line under its name says that no app was found, or that the app is in the Trash. A folder in your home folder that only starts with its name, such as `Winepress Games`, is offered but not ticked. Nothing with one of Apple's identifiers is ever listed here. What is shared, or in doubt, is under **Everything Else**.
+
+### Looking for what was missed
 
 - **Every uninstall** scans again when the files are gone, removes anything else that is certainly the app's, and repeats that up to four times. Then it checks each path on the disk. What is uncertain, or needs another password, is listed on the same page for you to decide.
-- **Leftovers** lists files named for apps that aren't installed, and lets you search again for any app you removed.
-- **Apps thrown away in Finder** are pointed out, because their files stay behind.
-- **Searching Apps** for something that isn't installed offers to look for its files by name.
+- **Without an App** also lists what you removed before, and can search again for any of it.
+- **Searching** for something that isn't there offers to look for its files by name.
 
-## Storage
-
-Measures the whole startup disk: used, free, and what uses it. The map shows every folder by size, with a glimpse of what is inside; click to go in. Click a color in the bar to list the largest things of that kind, wherever they are. An item that belongs to an app says which one.
+### The rest of the disk
 
 **macOS** is the system itself. **System data** is what macOS counts but shows to no app: snapshots, search indexes and other accounts. **Cleared when needed** is what macOS frees by itself, so it counts as available, as in Finder. **Easy to clear** groups what can usually go, and ticks nothing for you.
 
-Not removable there: macOS, the standard folders themselves, Keychains, Mail, Messages, photo and music libraries, anything an app keeps in your Library (uninstall the app instead), hidden folders other software relies on, and synced folders such as iCloud Drive, where deleting would reach your other devices.
+Not removable: macOS, the standard folders themselves, Keychains, Mail, Messages, photo and music libraries, hidden folders other software relies on, and synced folders such as iCloud Drive, where deleting would reach your other devices.
 
 Time Machine can keep deleted files in local copies for up to a day, so free space may grow later.
 

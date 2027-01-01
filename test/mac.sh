@@ -31,6 +31,14 @@ limit 15 defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBun
 limit 15 defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleExecutable claude
 limit 20 mdimport "$DATA/claude-code/2.1.0/claude.app" 2>/dev/null
 limit 40 find "$L" -iname '*claude*' -not -path "$DATA/*" 2>/dev/null > "$OUT/claude-files.txt"
+# Software that is no app in Applications: one with only its data, and one
+# whose app lies in a folder of its own.
+plain() { mkdir -p "$1"; dd if=/dev/urandom of="$1/$2" bs=1m count="$3" 2>/dev/null; } # plain FOLDER NAME MEGABYTES
+plain "$L/Application Support/Winepress/games/Shooter/drive_c" game.pak 1400; plain "$L/Application Support/Winepress/engine" wine 300
+plain "$L/Caches/local.winepress" x 20; plain "$L/WebKit/local.winepress" x 5; limit 15 defaults write local.winepress opened -int 3
+app() { mkdir -p "$1/Contents/MacOS"; cp /bin/ls "$1/Contents/MacOS/run"; for k in "Identifier $2" "Name $3" "Executable run" "PackageType APPL"; do limit 15 defaults write "$1/Contents/Info" CFBundle$k; done; } # app PATH IDENTIFIER NAME
+app "$HOME/Games/Tools/Cellar Door.app" net.cellardoor.launcher "Cellar Door"; plain "$L/Application Support/Cellar Door" vintage 200; plain "$L/Caches/net.cellardoor.launcher" x 9
+plain "$L/Application Support/Oakbarrel" x 60; plain "$L/Caches/net.oakbarrel.app" x 8
 ditto "$1" /Applications/Extirpate.app; note "Its data is in place"
 
 # ---- sizes ----
@@ -39,7 +47,7 @@ check "macOS itself is listed" grep -q "macOS $(sw_vers -productVersion)$" "$OUT
 used=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerSize raw - ); free=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerFree raw -)
 listed=$(grep -v " used of " "$OUT/disk.txt" | awk '{u = $2 == "GB" ? 1e9 : $2 == "MB" ? 1e6 : 1e3; n += $1 * u} END {printf "%.0f", n}')
 check "everything listed makes the whole disk ($listed of $used)" near "$listed" "$used"
-(time limit 330 "$X" sizes) > "$OUT/sizes.txt" 2>&1; note "Scanned every app"
+(time limit 420 "$X" sizes) > "$OUT/sizes.txt" 2>&1; note "Scanned every app"
 row() { tr '\r' '\n' < "$OUT/sizes.txt" | sed -E 's/^[0-9]+ of [0-9]+ *//' | grep -E "B  $1  +app" | head -1; }
 for a in "Google Chrome" Firefox "Microsoft Edge"; do
   p="/Applications/$a.app"; [ -d "$p" ] || continue
@@ -51,6 +59,10 @@ check "Claude with everything is $says, macOS says $real" near "$says" "$real" 0
 limit 90 "$X" scan Claude > "$OUT/scan-claude.txt" 2>"$OUT/scan-errors.txt"; cat "$OUT/scan-claude.txt"
 says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read -r n u; do echo "$n $u" | number; echo; done | awk '{n += $1} END {printf "%.0f", n}')
 check "its own page has the same, $says" near "$says" "$(row Claude | awk '{print $1, $2}' | number)" 0.03
+sed -n '/^Without an app/,$p' "$OUT/sizes.txt" > "$OUT/loose.txt"; cat "$OUT/loose.txt"
+check "Winepress counts as one thing" grep -qE '^ *1\.8 GB  Winepress$' "$OUT/loose.txt"
+check "an app in a folder of its own is found, with its data" bash -c 'tr "\r" "\n" < "$0" | grep -qE "(21|22)[0-9] MB  Cellar Door +app"' "$OUT/sizes.txt"
+check "nothing of macOS counts as software without an app" bash -c '! grep -iE "apple|xtirpate" "$0"' "$OUT/loose.txt"
 "$X" leftovers > "$OUT/leftovers.txt" 2>&1; cat "$OUT/leftovers.txt"
 check "nothing of macOS or Extirpate counts as left over" bash -c '! grep -E "com\.apple|org\.cups|xtirpate" "$0"' "$OUT/leftovers.txt"
 check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" list | grep -q "^Claude "' "$X"
@@ -69,19 +81,28 @@ limit 30 open /Applications/Extirpate.app; sleep 8; picture 1-first
 SIZES="$L/Application Support/Extirpate/sizes.json"
 for i in $(seq 1 110); do grep -q '"finished":"20' "$SIZES" 2>/dev/null && break; sleep 5; done
 check "the first scan ends" grep -q '"finished":"20' "$SIZES"
-sleep 3; picture 2-apps
+sleep 60; picture 2-everything
 at=$(limit 15 osascript -e 'tell application "System Events" to tell process "Extirpate" to get position of window 1' 2>"$OUT/window.txt"); echo "$at" >> "$OUT/window.txt"
 x=$(echo "$at" | cut -d, -f1 | tr -d ' '); y=$(echo "$at" | cut -d, -f2 | tr -d ' ')
-click() { limit 10 cliclick "c:$((${x:-0} + $1)),$((${y:-30} + $2))" >> "$OUT/window.txt" 2>&1; sleep "${3:-2}"; }
-click 110 105 1; sleep 60; picture 3-storage
-click 890 560 2; picture 4-inside
-click 110 69 2; click 420 346 1; limit 10 cliclick t:mac >> "$OUT/window.txt" 2>&1; sleep 2; picture 4b-macos; click 110 105 2
-limit 15 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; picture 5-dark
-click 110 177 2; picture 6-settings
+mouse() { limit 10 cliclick "$1:$((${x:-0} + $2)),$((${y:-30} + $3))" >> "$OUT/window.txt" 2>&1; sleep "${4:-2}"; } # mouse KIND X Y [SECONDS]
+click() { mouse c "$@"; }
+press() { limit 10 cliclick "$@" >> "$OUT/window.txt" 2>&1; }
+# With only Winepress left on the map, a right-click on it uninstalls all of it.
+click 1000 65 1; press t:winepress; sleep 2; mouse rc 700 480 2; picture 3-menu
+click 770 528 12; picture 4-ask; press kp:return; sleep 25; picture 5-gone
+check "right-click uninstalls all of Winepress" test ! -e "$L/Application Support/Winepress" -a ! -e "$L/Caches/local.winepress" -a ! -e "$L/WebKit/local.winepress" -a ! -e "$L/Preferences/local.winepress.plist"
+check "it is in the Trash" test -d "$HOME/.Trash/Winepress/games/Shooter"
+click 110 69 3; click 420 480 3; picture 6-inside
+click 110 141 3; picture 7-without; click 110 249 2; picture 8-macos; click 110 298 3; picture 9-folders
+limit 15 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; click 110 69 3; picture 10-dark
+click 110 334 2; picture 11-settings
 limit 15 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1; sleep 1
-click 110 141 4; picture 7-leftovers
 check "it is still running" pgrep -x extirpate
 pkill -x extirpate; sleep 1
+
+for a in "Cellar Door" Oakbarrel; do yes | limit 200 "$X" remove "$a" >> "$OUT/remove-others.txt" 2>&1; done; cat "$OUT/remove-others.txt"
+limit 60 find "$HOME/Games" "$L" \( -iname '*cellar*door*' -o -iname '*oakbarrel*' \) -not -path '*/Extirpate/*' 2>/dev/null > "$OUT/others-left.txt"; cat "$OUT/others-left.txt"
+check "nothing of the other two is left" test ! -s "$OUT/others-left.txt"
 
 # ---- removing itself ----
 yes | limit 60 "$X" uninstall-extirpate > "$OUT/self.txt" 2>&1; sleep 3

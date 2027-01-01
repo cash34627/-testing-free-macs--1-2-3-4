@@ -97,6 +97,19 @@ func (p *Profile) named(name string) bool {
 	return false
 }
 
+// begins reports whether a folder's name starts with the app's whole name, as
+// in "Winepress Games".
+func (p *Profile) begins(name string) bool {
+	words := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(" -_", r) })
+	names := p.folded()
+	for i := 1; i < len(words); i++ {
+		if f := fold(strings.Join(words[:i], "")); names[f] && distinctive(f) {
+			return true
+		}
+	}
+	return false
+}
+
 // personal looks in the person's own folders for one named after the app.
 // It may hold their work, so it is shown but never selected.
 func (s *scanner) personal() {
@@ -113,7 +126,7 @@ func (s *scanner) personal() {
 			if !en.IsDir() || strings.HasPrefix(name, ".") || strings.HasSuffix(strings.ToLower(name), ".app") || !s.env.isPersonal(p) {
 				continue
 			}
-			if s.p.named(name) {
+			if s.p.named(name) || d == s.env.Home && s.p.begins(name) {
 				s.add(p, CatData, Possible, "Has the app's name, in your own folders", "May hold things you made")
 			}
 		}

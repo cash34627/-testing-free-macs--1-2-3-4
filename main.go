@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,10 +120,11 @@ func interactive(env *core.Env) error {
 const usage = `Usage: extirpate [command]
 
   list                 installed apps
-  sizes                scan every app and show how much each really takes up
+  sizes                scan everything and show how much each app really takes up
   disk                 what takes up space on this Mac, macOS itself included
   scan <app>           show what removing an app would take with it
   remove <app>         move an app and its files to the Trash (asks first)
+                       both also take software that has no app, by its name
   removed              apps that were removed
   check <id>           look again for anything a removal left behind
   search <name>        look for an app that was deleted some other way
@@ -139,22 +141,28 @@ func command(env *core.Env, args []string) error {
 			fmt.Printf("%-34s %-14s %-14s %s\n", a.Name, a.Version, strings.Join(a.Archs, "+"), a.BundleID)
 		}
 	case "sizes":
-		c := env.Catalog()
-		c.System = env.SystemApps()
-		var mu sync.Mutex
+		w, err := world(env)
+		if err != nil {
+			return err
+		}
 		var all []*core.Footprint
 		names := map[string]string{}
-		err := env.Survey(context.Background(), c, c.All(), func(*core.App) {}, func(a *core.App, f *core.Footprint, _ *core.Report) {
-			mu.Lock()
-			all, names[f.Path] = append(all, f), a.Name
-			fmt.Fprintf(os.Stderr, "%d of %d\r", len(all), len(c.All()))
-			mu.Unlock()
-		})
+		for _, a := range w.Catalog.All() {
+			if f := w.Known[a.Path]; f != nil {
+				all, names[f.Path] = append(all, f), a.Name
+			}
+		}
 		sort.Slice(all, func(i, j int) bool { return all[i].Total() > all[j].Total() })
 		for _, f := range all {
 			fmt.Printf("%9s  %-34s app %s, files %s\n", bytes(f.Total()), names[f.Path], bytes(f.App), bytes(f.Files))
 		}
-		return err
+		fmt.Println("\nWithout an app:")
+		for _, l := range w.Loose {
+			fmt.Printf("%9s  %s\n", bytes(l.Footprint().Files), l.Name)
+			for _, x := range l.Parts {
+				fmt.Printf("           %s\n", x.Path)
+			}
+		}
 	case "disk":
 		m, err := env.Measure(context.Background(), nil)
 		if err != nil {
@@ -178,10 +186,26 @@ func command(env *core.Env, args []string) error {
 				app = a
 			}
 		}
-		if app == nil {
-			return fmt.Errorf("no app called %q", arg)
+		var scan *core.Report
+		var err error
+		if app != nil {
+			scan, err = env.Scan(context.Background(), c, app, narrate)
+		} else {
+			// Software without an app is known once every app was scanned.
+			list := env.Ledger().Strays()
+			if len(list) == 0 {
+				w, err := world(env)
+				if err != nil {
+					return err
+				}
+				list = w.Loose
+			}
+			i := slices.IndexFunc(list, func(l *core.Loose) bool { return strings.EqualFold(l.Name, arg) })
+			if i < 0 {
+				return fmt.Errorf("nothing here is called %q", arg)
+			}
+			scan, err = env.ScanLoose(context.Background(), c, list[i], narrate)
 		}
-		scan, err := env.Scan(context.Background(), c, app, narrate)
 		if err != nil {
 			return err
 		}
@@ -238,6 +262,31 @@ func command(env *core.Env, args []string) error {
 		return errors.New("unknown command\n\n" + usage)
 	}
 	return nil
+}
+
+// world scans the whole Mac.
+func world(env *core.Env) (*core.World, error) {
+	ctx := context.Background()
+	m, err := env.Measure(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	c := env.Catalog()
+	c.System = env.SystemApps()
+	var mu sync.Mutex
+	known, all := map[string]*core.Footprint{}, c.All()
+	err = env.Survey(ctx, c, all, func(*core.App) {}, func(a *core.App, f *core.Footprint, _ *core.Report) {
+		mu.Lock()
+		known[a.Path] = f
+		fmt.Fprintf(os.Stderr, "%d of %d\r", len(known), len(all))
+		mu.Unlock()
+	})
+	if err != nil {
+		return nil, err
+	}
+	w := &core.World{Env: env, Catalog: c, Known: known, Loose: env.Loose(c, known, env.Trashed(c), m.Size), Map: m, Volume: m.Complete(env.Volume())}
+	w.Index()
+	return w, nil
 }
 
 func narrate(p core.Progress) { fmt.Fprintf(os.Stderr, "%3.0f%% %s\n", p.Part*100, p.Text) }

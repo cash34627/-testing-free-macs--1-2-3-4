@@ -225,6 +225,9 @@ func (e *Env) Allowed(p string, ids []string) error {
 	}
 	for _, d := range e.dotDirs() {
 		if parent == d {
+			if d == e.Home && e.isStrayCopy(p) {
+				break
+			}
 			if d == e.Home && !strings.HasPrefix(base, ".") {
 				return errors.New("personal folder")
 			}
@@ -286,11 +289,55 @@ func (e *Env) isPersonal(p string) bool {
 // isStrayCopy matches app bundles in the home folder outside Library, such as
 // a second copy left in Downloads.
 func (e *Env) isStrayCopy(p string) bool {
-	if !inside(p, e.Home) || inside(p, e.Lib()) || !strings.HasSuffix(strings.ToLower(p), ".app") {
+	if !strings.HasSuffix(strings.ToLower(p), ".app") {
 		return false
 	}
-	rel := strings.ToLower(strings.TrimPrefix(p, e.Home))
+	base := e.Home
+	if !inside(p, e.Home) {
+		if base = e.otherDisk(p); base == "" && !e.ownFolder(p) {
+			return false
+		}
+	} else if inside(p, e.Lib()) {
+		return false
+	}
+	rel := strings.ToLower(strings.TrimPrefix(p, base))
 	return !strings.Contains(rel, "/.") && !strings.Contains(rel, ".app/")
+}
+
+// ownFolder reports whether a path is in a folder that someone made at the top
+// of the startup disk, rather than in one of those macOS comes with.
+func (e *Env) ownFolder(p string) bool {
+	rel := strings.TrimPrefix(p, strings.TrimSuffix(e.Root, "/")+"/")
+	top, _, _ := strings.Cut(strings.ToLower(rel), "/")
+	switch top {
+	case "system", "library", "applications", "users", "volumes", "usr", "bin", "sbin", "private", "opt", "cores", "dev", "etc", "tmp", "var", "home", "net", "nix":
+		return false
+	}
+	return rel != p
+}
+
+// otherDisk returns the folder of the external disk that an app is on, if it
+// is one where apps can be removed: not a disk image, and not a backup.
+func (e *Env) otherDisk(p string) string {
+	vols := e.P("/Volumes")
+	if !inside(p, vols) {
+		return ""
+	}
+	name, rest, _ := strings.Cut(strings.TrimPrefix(p, vols+"/"), "/")
+	low := strings.ToLower(rest)
+	vol := filepath.Join(vols, name)
+	if strings.Contains(low, ".backupdb") || strings.Contains(strings.ToLower(name), "timemachine") || strings.HasPrefix(low, "system/") || exists(filepath.Join(vol, ".timemachine")) ||
+		!e.Writable(filepath.Dir(p)) {
+		return ""
+	}
+	return vol
+}
+
+func (e *Env) diskOf(p string) string {
+	if d := e.otherDisk(p); d != "" {
+		return filepath.Base(d)
+	}
+	return ""
 }
 
 func bundleIDOf(p string) string {

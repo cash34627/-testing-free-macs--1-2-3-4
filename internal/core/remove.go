@@ -289,7 +289,7 @@ func (e *Env) permitted(p string, app *Profile, files bool) error {
 		ids = app.IDs
 	}
 	err := e.Allowed(p, ids)
-	if err != nil && app != nil && e.isPersonal(p) && isDir(p) && app.named(filepath.Base(p)) {
+	if err != nil && app != nil && e.isPersonal(p) && isDir(p) && (app.named(filepath.Base(p)) || filepath.Dir(p) == e.Home && app.begins(filepath.Base(p))) {
 		return nil
 	}
 	return err
