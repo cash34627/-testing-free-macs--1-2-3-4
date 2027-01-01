@@ -1,0 +1,51 @@
+ 10% Reading what the app says about itself
+ 20% Checking which files it has open
+ 30% Looking through every Library folder
+ 40% Reading installer receipts
+ 50% Following links, commands and browser connections
+ 60% Searching deeper for its identifiers
+ 70% Asking Spotlight and checking your own folders
+ 80% Looking inside what was found
+ 90% Comparing with your other apps and measuring
+[x]    1.2 GB  /Applications/Claude.app
+               The app itself
+[x]    2.1 GB  ~/Library/Application Support/Claude
+               Has exactly the app's name
+[ ]      8 KB  /Library/Preferences/Logging
+               The app's own code mentions this folder. It may belong to another app that this one works with
+[x]  437.8 MB  ~/Library/Caches/Homebrew/downloads/43ed30063e74d5201d878b99646c4ca0f24b16efde81b5134d528f2a7809f799--Claude.zip
+               The installer that Homebrew downloaded for the app
+[x]      0 KB  ~/Library/Caches/Homebrew/Cask/claude--19.9903.1,f254c3e77c997354f53c20415f7be138de1bcb8e.zip
+               The installer that Homebrew downloaded for the app
+[ ]    184 KB  ~/Library/Logs/CoreSimulator
+               The app's own code mentions this folder. It may belong to another app that this one works with
+[x]     12 KB  /opt/homebrew/Caskroom/claude
+               Homebrew's record of installing the app
+Move the 5 marked items (3.7 GB) to the Trash? [y/N]   5% Closing Claude
+ 10% Moving to the Trash: 1 of 5
+ 17% Moving to the Trash: 2 of 5
+ 24% Moving to the Trash: 3 of 5
+ 31% Moving to the Trash: 4 of 5
+ 38% Moving to the Trash: 5 of 5
+ 46% Checking again: reading what the app says about itself
+ 48% Checking again: checking which files it has open
+ 49% Checking again: looking through every Library folder
+ 51% Checking again: reading installer receipts
+ 52% Checking again: following links, commands and browser connections
+ 53% Checking again: searching deeper for its identifiers
+ 55% Checking again: asking Spotlight and checking your own folders
+ 56% Checking again: looking inside what was found
+ 57% Checking again: comparing with your other apps and measuring
+100% Done
+moved     /Applications/Claude.app
+moved     ~/Library/Application Support/Claude
+moved     ~/Library/Caches/Homebrew/downloads/43ed30063e74d5201d878b99646c4ca0f24b16efde81b5134d528f2a7809f799--Claude.zip
+moved     ~/Library/Caches/Homebrew/Cask/claude--19.9903.1,f254c3e77c997354f53c20415f7be138de1bcb8e.zip
+moved     /opt/homebrew/Caskroom/claude
+Record: 20270101-044102-6e9b012e
+5 of 5 items confirmed gone.
+Still there, for you to decide (extirpate check 20270101-044102-6e9b012e):
+[ ]      8 KB  /Library/Preferences/Logging
+               The app's own code mentions this folder. It may belong to another app that this one works with
+[ ]    184 KB  ~/Library/Logs/CoreSimulator
+               The app's own code mentions this folder. It may belong to another app that this one works with

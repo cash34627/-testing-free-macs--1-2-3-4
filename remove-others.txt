@@ -1,0 +1,64 @@
+ 10% Reading what the app says about itself
+ 20% Checking which files it has open
+ 30% Looking through every Library folder
+ 40% Reading installer receipts
+ 50% Following links, commands and browser connections
+ 60% Searching deeper for its identifiers
+ 70% Asking Spotlight and checking your own folders
+ 80% Looking inside what was found
+ 90% Comparing with your other apps and measuring
+[x]    159 KB  ~/Games/Tools/Cellar Door.app
+               The app itself
+[x]  209.7 MB  ~/Library/Application Support/Cellar Door
+               Has exactly the app's name
+[x]    9.4 MB  ~/Library/Caches/net.cellardoor.launcher
+               Named with the app's identifier
+Move the 3 marked items (219.3 MB) to the Trash? [y/N]   5% Closing Cellar Door
+ 10% Moving to the Trash: 1 of 3
+ 22% Moving to the Trash: 2 of 3
+ 33% Moving to the Trash: 3 of 3
+ 46% Checking again: reading what the app says about itself
+ 48% Checking again: checking which files it has open
+ 49% Checking again: looking through every Library folder
+ 51% Checking again: reading installer receipts
+ 52% Checking again: following links, commands and browser connections
+ 53% Checking again: searching deeper for its identifiers
+ 55% Checking again: asking Spotlight and checking your own folders
+ 56% Checking again: looking inside what was found
+ 57% Checking again: comparing with your other apps and measuring
+100% Done
+moved     ~/Games/Tools/Cellar Door.app
+moved     ~/Library/Application Support/Cellar Door
+moved     ~/Library/Caches/net.cellardoor.launcher
+Record: 20270101-044517-c8561329
+3 of 3 items confirmed gone.
+ 10% Reading what the app says about itself
+ 20% Checking which files it has open
+ 30% Looking through every Library folder
+ 40% Reading installer receipts
+ 50% Following links, commands and browser connections
+ 60% Searching deeper for its identifiers
+ 70% Asking Spotlight and checking your own folders
+ 80% Looking inside what was found
+ 90% Comparing with your other apps and measuring
+[x]   62.9 MB  ~/Library/Application Support/Oakbarrel
+               Carries its name, and no app on this Mac accounts for it
+[x]    8.4 MB  ~/Library/Caches/net.oakbarrel.app
+               Carries its name, and no app on this Mac accounts for it
+Move the 2 marked items (71.3 MB) to the Trash? [y/N]   5% Closing Oakbarrel
+ 10% Moving to the Trash: 1 of 2
+ 28% Moving to the Trash: 2 of 2
+ 46% Checking again: reading what the app says about itself
+ 48% Checking again: checking which files it has open
+ 49% Checking again: looking through every Library folder
+ 51% Checking again: reading installer receipts
+ 52% Checking again: following links, commands and browser connections
+ 53% Checking again: searching deeper for its identifiers
+ 55% Checking again: asking Spotlight and checking your own folders
+ 56% Checking again: looking inside what was found
+ 57% Checking again: comparing with your other apps and measuring
+100% Done
+moved     ~/Library/Application Support/Oakbarrel
+moved     ~/Library/Caches/net.oakbarrel.app
+Record: 20270101-044527-5f1995f8
+2 of 2 items confirmed gone.

@@ -1,0 +1,14 @@
+ 245.0 GB  macOS 26.7.3 used of 343.1 GB
+ 117.5 GB  macOS 26.7.3
+  42.4 GB  Library
+  36.6 GB  Applications
+  36.5 GB  runner
+   6.9 GB  opt
+   1.7 GB  private
+   1.7 GB  usr
+   1.6 GB  System data
+   4.3 MB  bin
+   2.2 MB  sbin
+    57 KB  smaller things
+   1.2 GB  cleared when needed
+  96.9 GB  free

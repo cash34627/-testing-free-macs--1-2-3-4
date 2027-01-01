@@ -1,0 +1,59 @@
+Without an app:
+  14.8 GB  Android
+           /Users/runner/Library/Android
+           /Users/runner/.android
+   7.0 GB  Dotnet
+           /Users/runner/.dotnet
+   1.8 GB  Winepress
+           /Users/runner/Library/Application Support/Winepress
+           /Users/runner/Library/Caches/local.winepress
+           /Users/runner/Library/WebKit/local.winepress
+           /Users/runner/Library/Preferences/local.winepress.plist
+ 493.4 MB  Rustup
+           /Users/runner/.rustup
+  71.3 MB  Oakbarrel
+           /Users/runner/Library/Application Support/Oakbarrel
+           /Users/runner/Library/Caches/net.oakbarrel.app
+  28.5 MB  Gem
+           /Users/runner/.cache/gem
+  21.3 MB  Azure
+           /Users/runner/.Azure
+  19.8 MB  Veertu
+           /Library/Application Support/Veertu
+   5.4 MB  Yarn
+           /Users/runner/.yarn
+           /Users/runner/Library/Caches/Yarn
+   458 KB  Powershell
+           /Users/runner/.cache/powershell
+           /Users/runner/.local/share/powershell
+   176 KB  Gradle
+           /Users/runner/.gradle
+    86 KB  Net
+           /Users/runner/.net
+    73 KB  Go
+           /Users/runner/Library/Application Support/go
+    12 KB  Homebrew
+           /Users/runner/Library/Logs/Homebrew
+           /Users/runner/.homebrew
+     8 KB  Vcpkg
+           /Users/runner/.vcpkg
+     8 KB  Packer
+           /Users/runner/.config/packer
+     4 KB  Microsoft
+           /Users/runner/Library/Application Support/Microsoft
+     4 KB  Npm
+           /Users/runner/.npm
+     4 KB  NuGet
+           /Users/runner/.config/NuGet
+     4 KB  Library
+           /Users/runner/.cache/Library
+     0 KB  IdentityService
+           /Users/runner/Library/Application Support/.IdentityService
+     0 KB  Mozilla
+           /Library/Application Support/Mozilla
+     0 KB  Azure-devops
+           /Users/runner/.azure-devops
+
+real	2m37.849s
+user	0m37.588s
+sys	3m30.095s
