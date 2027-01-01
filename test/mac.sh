@@ -19,19 +19,19 @@ note "macOS $(sw_vers -productVersion), $(uname -m), $(sysctl -n machdep.cpu.bra
 HOMEBREW_NO_AUTO_UPDATE=1 limit 240 brew install --cask claude > "$OUT/brew.txt" 2>&1
 HOMEBREW_NO_AUTO_UPDATE=1 limit 120 brew install cliclick >> "$OUT/brew.txt" 2>&1
 check "Claude is installed" test -d /Applications/Claude.app
-open -g -a Claude; sleep 12; pkill -x Claude; sleep 2 # so that it makes its real files
+limit 30 open -g -a Claude; sleep 12; pkill -9 -x Claude; sleep 2; note "Claude ran" # so that it makes its real files
 # What its virtual machine and its second app of the same name take up.
 DATA="$L/Application Support/Claude"
 mkdir -p "$DATA/vm_bundles/claudevm.bundle" "$DATA/claude-code/2.1.0"
-dd if=/dev/urandom of="$DATA/vm_bundles/claudevm.bundle/rootfs.img" bs=1m count=3000 2>/dev/null
+dd if=/dev/urandom of="$DATA/vm_bundles/claudevm.bundle/rootfs.img" bs=1m count=2000 2>/dev/null
 mkdir -p "$DATA/claude-code/2.1.0/claude.app/Contents/MacOS"
 cp /bin/ls "$DATA/claude-code/2.1.0/claude.app/Contents/MacOS/claude"
-defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleIdentifier com.anthropic.claude-code
-defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleName Claude
-defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleExecutable claude
-mdimport "$DATA/claude-code/2.1.0/claude.app" 2>/dev/null
-find "$L" -iname '*claude*' -not -path "$DATA/*" 2>/dev/null > "$OUT/claude-files.txt"
-ditto "$1" /Applications/Extirpate.app
+limit 15 defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleIdentifier com.anthropic.claude-code
+limit 15 defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleName Claude
+limit 15 defaults write "$DATA/claude-code/2.1.0/claude.app/Contents/Info" CFBundleExecutable claude
+limit 20 mdimport "$DATA/claude-code/2.1.0/claude.app" 2>/dev/null
+limit 40 find "$L" -iname '*claude*' -not -path "$DATA/*" 2>/dev/null > "$OUT/claude-files.txt"
+ditto "$1" /Applications/Extirpate.app; note "Its data is in place"
 
 # ---- sizes ----
 limit 60 "$X" disk > "$OUT/disk.txt" 2>&1; cat "$OUT/disk.txt"
@@ -55,9 +55,17 @@ check "its own page has the same, $says" near "$says" "$(row Claude | awk '{prin
 check "nothing of macOS or Extirpate counts as left over" bash -c '! grep -E "com\.apple|org\.cups|xtirpate" "$0"' "$OUT/leftovers.txt"
 check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" search claude 2>/dev/null | grep -q -i claude' "$X"
 
+# ---- removing for real ----
+yes | limit 200 "$X" remove Claude > "$OUT/remove.txt" 2>&1; tail -40 "$OUT/remove.txt"
+check "the app is gone" test ! -e /Applications/Claude.app
+check "its data is gone" test ! -e "$DATA"
+check "the app is in the Trash" test -d "$HOME/.Trash/Claude.app"
+limit 60 find "$L" /Library /opt/homebrew/Caskroom /usr/local/Caskroom -iname '*claude*' -not -path '*/.Trash/*' -not -path '*/Extirpate/*' 2>/dev/null > "$OUT/claude-left.txt"; cat "$OUT/claude-left.txt"
+check "nothing named after it is left" test ! -s "$OUT/claude-left.txt"
+
 # ---- the window ----
-osascript -e 'tell application "Finder" to close windows' >/dev/null 2>&1
-open /Applications/Extirpate.app; sleep 8; picture 1-first
+limit 15 osascript -e 'tell application "Finder" to close windows' >/dev/null 2>&1
+limit 30 open /Applications/Extirpate.app; sleep 8; picture 1-first
 SIZES="$L/Application Support/Extirpate/sizes.json"
 for i in $(seq 1 60); do grep -q '"finished":"20' "$SIZES" 2>/dev/null && break; sleep 5; done
 check "the first scan ends" grep -q '"finished":"20' "$SIZES"
@@ -68,20 +76,14 @@ click() { limit 10 cliclick "c:$((${x:-0} + $1)),$((${y:-30} + $2))" >> "$OUT/wi
 click 110 105 1; sleep 60; picture 3-storage
 click 890 560 2; picture 4-inside
 click 110 69 2; click 420 346 1; limit 10 cliclick t:mac >> "$OUT/window.txt" 2>&1; sleep 2; picture 4b-macos; click 110 105 2
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; picture 5-dark
+limit 15 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' >/dev/null 2>&1; sleep 2; picture 5-dark
 click 110 177 2; picture 6-settings
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1; sleep 1
+limit 15 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null 2>&1; sleep 1
 click 110 141 4; picture 7-leftovers
 check "it is still running" pgrep -x extirpate
 pkill -x extirpate; sleep 1
 
-# ---- removing for real ----
-yes | limit 200 "$X" remove Claude > "$OUT/remove.txt" 2>&1; tail -40 "$OUT/remove.txt"
-check "the app is gone" test ! -e /Applications/Claude.app
-check "its data is gone" test ! -e "$DATA"
-check "the app is in the Trash" test -d "$HOME/.Trash/Claude.app"
-find "$L" /Library /opt/homebrew/Caskroom -iname '*claude*' -not -path '*/.Trash/*' -not -path '*/Extirpate/*' 2>/dev/null > "$OUT/claude-left.txt"; cat "$OUT/claude-left.txt"
-check "nothing named after it is left" test ! -s "$OUT/claude-left.txt"
+# ---- removing itself ----
 yes | limit 60 "$X" uninstall-extirpate > "$OUT/self.txt" 2>&1; sleep 3
 find /Applications "$L" /Library -iname '*xtirpate*' 2>/dev/null > "$OUT/self-left.txt"; cat "$OUT/self.txt" "$OUT/self-left.txt"
 check "Extirpate removes itself" test ! -s "$OUT/self-left.txt"
