@@ -88,7 +88,8 @@ mouse() { limit 10 cliclick "$1:$((${x:-0} + $2)),$((${y:-30} + $3))" >> "$OUT/w
 click() { mouse c "$@"; }
 press() { limit 10 cliclick "$@" >> "$OUT/window.txt" 2>&1; }
 # With only Winepress left on the map, a right-click on it uninstalls all of it.
-click 830 65 1; press t:winepress; sleep 2; mouse rc 700 480 2; picture 3-menu
+killall CoreServicesUIAgent 2>/dev/null; sleep 1 # the question whether Claude may be opened
+click 905 65 1; press t:winepress; sleep 2; mouse rc 700 480 2; picture 3-menu
 click 770 528 12; picture 4-ask; press kp:return; sleep 25; picture 5-gone
 check "right-click uninstalls all of Winepress" test ! -e "$L/Application Support/Winepress" -a ! -e "$L/Caches/local.winepress" -a ! -e "$L/WebKit/local.winepress" -a ! -e "$L/Preferences/local.winepress.plist"
 check "it is in the Trash" test -d "$HOME/.Trash/Winepress/games/Shooter"

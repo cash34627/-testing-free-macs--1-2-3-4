@@ -883,6 +883,8 @@ func (e *Env) Removable(p string) error {
 			return errors.New("macOS needs this")
 		}
 		return nil
+	case inside(p, e.P("/Library/Developer")):
+		return errors.New("Xcode and its tools manage this; see Settings > Components in Xcode")
 	case inside(p, e.P("/opt/homebrew")), inside(p, e.P("/usr/local")):
 		return errors.New("managed by command-line tools such as Homebrew")
 	}

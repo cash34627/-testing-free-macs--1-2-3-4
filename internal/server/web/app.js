@@ -298,7 +298,7 @@ function renderSidebar() {
   renderScanning();
 }
 
-const filterBy = (k) => { state.filter = k; state.more = false; return visit('all:'); };
+const filterBy = (k) => { state.filter = k; state.more = false; state.query = ''; return visit('all:'); };
 // visit shows a place, from whatever page one is on.
 const visit = (path) => { if (path) { state.place = path; go('home'); } };
 
@@ -419,7 +419,7 @@ function heading(f) {
   const box = $('title'), o = f.path.startsWith('app:') ? f.owner : null;
   box.entry = null;
   if (f.path === 'all:') return box.replaceChildren(h('h1', {}, FILTERS[state.filter][0]), h('p.lede', {}, FILTERS[state.filter][2]));
-  if (!o) return box.replaceChildren(h('h1', {}, f.trail.at(-1).name), h('p.lede', {}, f.owner ? [`Belongs to ${f.owner.name}. `, !fixed(f.owner) && h('button.text', { onclick: () => uninstall(f.owner) }, `Uninstall ${f.owner.name}…`)] : 'Right-click anything to remove it, or to uninstall what it belongs to.'));
+  if (!o) return box.replaceChildren(h('h1', {}, f.trail.at(-1).name), h('p.lede', {}, f.owner ? [`Belongs to ${f.owner.name}. `, !fixed(f.owner) && h('button.text', { onclick: () => uninstall(f.owner) }, `Uninstall ${f.owner.name}…`)] : f.path.startsWith('macos:') ? FILTERS.mac[2] : 'Right-click anything to remove it, or to uninstall what it belongs to.'));
   const a = appOf(o.path) ?? { path: o.path, name: o.name, archs: [] };
   box.entry = { kind: 'app', app: true, path: o.path, name: o.name, size: f.size };
   box.replaceChildren(h('header.head', {}, icon(a, true), h('div', {}, h('h1', {}, a.name), h('p.soft', {}, describe(a) || 'Part of macOS')),
@@ -799,6 +799,7 @@ async function confirmRemoval(s, picked, keepsApp) {
 
 // carryOut removes what was decided on, and shows how it went.
 async function carryOut(s, picked, { whole, gone, keepsApp, passwords }) {
+  state.query = ''; // what was searched for may be gone afterwards
   const req = { key: s.key, paths: picked.map((f) => f.path), passwords: !!passwords };
   let r;
   try { r = await removal(whole ? `Uninstalling ${s.name}` : gone ? 'Deleting' : 'Moving to the Trash', req, s); }
@@ -1066,7 +1067,7 @@ function treemap(map, f, from, before) {
   const layer = () => {
     const W = map.wide = map.clientWidth, H = map.clientHeight, to = h('div.layer'), GAP = 3, HEAD = 27;
     map.high = H;
-    if (!items.length) { to.append(h('p.empty', {}, 'Nothing larger than 1 MB is in here.')); return to; }
+    if (!items.length) { to.append(h('p.empty', {}, f.path === 'all:' && state.query ? 'Nothing matches.' : 'Nothing larger than 1 MB is in here.')); return to; }
     for (const [e, l, u, w, t] of squares(items, W + GAP, H + GAP)) {
       const wide = w - GAP, high = t - GAP;
       if (wide < 2 || high < 2) continue;
