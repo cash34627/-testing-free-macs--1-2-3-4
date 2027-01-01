@@ -1,0 +1,4 @@
+?   	extirpate	[no test files]
+ok  	extirpate/internal/core	13.323s
+ok  	extirpate/internal/server	7.036s
+?   	extirpate/internal/window	[no test files]
