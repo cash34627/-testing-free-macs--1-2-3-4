@@ -177,6 +177,10 @@ func (w *World) opened(x Piece) (out []Piece) {
 	return out
 }
 
+// ownLine is how large a folder that belongs to nothing else has to be to be
+// listed by itself.
+const ownLine = 50 << 20
+
 // All lists everything on the disk. Together the entries make up what is used.
 func (w *World) All() *Folder {
 	e, f := w.Env, &Folder{Path: PlaceAll, Entries: []Entry{}, Trail: []Crumb{{PlaceAll, "This Mac"}}}
@@ -216,6 +220,7 @@ func (w *World) All() *Folder {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mixed, taken := m.mixed(), w.taken()
+	placed := map[string]int64{} // what is listed already, by path
 	put := func(p, name, kind string) {
 		chain := m.find(p)
 		if chain == nil {
@@ -235,6 +240,7 @@ func (w *World) All() *Folder {
 			en.Kids[i].Kind = kind
 		}
 		en.Kids = keepLarge(en.Kids)
+		placed[p] = en.Size
 		f.Entries = append(f.Entries, en)
 	}
 	if home := m.find(e.Home); home != nil {
@@ -254,6 +260,32 @@ func (w *World) All() *Folder {
 	put(e.Lib("Developer"), "Xcode’s files", ThingRest)
 	put(e.P("/opt/homebrew"), "Homebrew", ThingRest)
 	put(e.P("/usr/local"), "Command-line tools", ThingRest)
+	// Of what remains, each large folder is listed by its own name.
+	split := map[string]bool{e.P("/private"): true, e.P("/private/var"): true, e.P("/Library/Developer"): true, e.P("/Library/Caches"): true,
+		e.Lib("Caches"): true, e.Lib("Containers"): true, e.Lib("Group Containers"): true}
+	var spread func(p string, n *Node)
+	spread = func(p string, n *Node) {
+		for _, k := range append([]*Node{}, n.Kids...) {
+			at := filepath.Join(p, k.Name)
+			if _, done := placed[at]; done || k.Size < ownLine || w.owners[at] != nil {
+				continue
+			}
+			if mixed[at] || split[at] {
+				spread(at, k)
+				continue
+			}
+			left := k.Size - taken(at)
+			for x, size := range placed {
+				if inside(x, at) {
+					left -= size
+				}
+			}
+			if left >= ownLine {
+				put(at, "", ThingRest)
+			}
+		}
+	}
+	spread(e.Root, m.Root)
 	for _, en := range m.system(w.Volume) {
 		en.Known = true
 		f.Entries = append(f.Entries, en)
@@ -301,7 +333,7 @@ func (w *World) total(f *Folder, used int64, rest string) {
 	}
 	if used-f.Size >= smallest {
 		f.Entries = append(f.Entries, Entry{Path: w.Env.Root, Name: rest, Size: used - f.Size, Known: true, Kind: ThingRest, Open: w.Map != nil,
-			Why: "small files, and folders that macOS and several apps share"})
+			Why: "many smaller files and folders, which macOS and several apps share"})
 		f.Size = used
 	}
 	sort.SliceStable(f.Entries, func(i, j int) bool { return f.Entries[i].Size > f.Entries[j].Size })

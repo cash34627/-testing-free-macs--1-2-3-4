@@ -356,9 +356,10 @@ func (s *Server) offer(key, name string, r *core.Report, err error) (any, error)
 	s.scans[key] = &scan{name: name, profile: r.Profile, findings: r.Findings, secrets: r.Secrets}
 	s.mu.Unlock()
 	return struct {
-		Key string `json:"key"`
+		Key  string `json:"key"`
+		Busy string `json:"busy,omitempty"`
 		*core.Report
-	}{key, r}, nil
+	}{key, s.env.Busy(r), r}, nil
 }
 
 func (s *Server) scanApp(r *http.Request) (any, error) {

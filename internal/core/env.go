@@ -39,6 +39,8 @@ type Env struct {
 	// Quit politely asks a process to exit; it reports false if the process
 	// is not a regular app and has to be signalled instead.
 	Quit func(pid int) bool
+	// Program returns the file that a process runs.
+	Program func(pid int) string
 	// Kill sends a signal.
 	Kill func(pid int, sig syscall.Signal) error
 	// Elevate runs a plan as administrator.
@@ -85,6 +87,7 @@ func NewEnv() *Env {
 	}
 	e.Detach = func(cmd *exec.Cmd) error { return cmd.Start() }
 	e.Kill = syscall.Kill
+	e.Program = programOf
 	e.Space = func(p string) (int64, int64) {
 		var st syscall.Statfs_t
 		if syscall.Statfs(p, &st) != nil {

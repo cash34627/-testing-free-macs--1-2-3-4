@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -332,7 +333,14 @@ func (e *Env) processes() []process {
 			continue
 		}
 		if pid, err := strconv.Atoi(f[0]); err == nil {
-			ps = append(ps, process{pid, strings.TrimSpace(f[1])})
+			p := process{pid, strings.TrimSpace(f[1])}
+			// Windows programs rename themselves, to C:\Games\game.exe say.
+			if !strings.HasPrefix(p.path, "/") && e.Program != nil {
+				if real := e.Program(pid); real != "" {
+					p.path = real
+				}
+			}
+			ps = append(ps, p)
 		}
 	}
 	return ps
@@ -343,6 +351,39 @@ func (e *Env) markRunning(apps []*App) {
 	for _, a := range apps {
 		a.Running = len(processesOf(a, ps)) > 0
 	}
+}
+
+// runningApps are the apps that are open, wherever they lie.
+func (e *Env) runningApps() (out []string) {
+	for _, p := range e.processes() {
+		if i := strings.Index(p.path, ".app/"); i > 0 && inside(p.path, e.Root) && !inside(p.path, e.P("/System")) {
+			out = append(out, p.path[:i+4])
+		}
+	}
+	return out
+}
+
+// Busy tells what runs from the files that were found, outside of the app
+// itself. It is closed when they are removed.
+func (e *Env) Busy(r *Report) string {
+	var places, names []string
+	for _, f := range r.Findings {
+		if f.Selected && f.Category != CatApp && f.Category != CatOther && f.Category != CatBackground {
+			places = append(places, f.Path)
+		}
+	}
+	for _, p := range processesIn(places, e.processes()) {
+		if name := filepath.Base(p.path); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	if len(names) > 3 {
+		names = append(names[:3], "others")
+	}
+	return "Running from these files right now: " + strings.Join(names, ", ") + ". That will be closed first, so save your work or game."
 }
 
 func processesOf(a *App, ps []process) []process { return processesIn([]string{a.Path}, ps) }

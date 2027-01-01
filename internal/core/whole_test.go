@@ -70,7 +70,7 @@ func TestTheWholeDiskAddsUp(t *testing.T) {
 		if home := names[filepath.Base(m.Home)]; home.Path != m.Home || home.Kind != KindMedia || names["Users"].Path != "" {
 			t.Errorf("home: %+v", home)
 		}
-		if spare == 0 && (names["System data"].Size>>20 != 24 || names["System data"].Why == "") {
+		if spare == 0 && ((25*MB-names["System data"].Size)>>20 != 0 || names["System data"].Why == "") {
 			t.Errorf("system data: %+v", names["System data"])
 		}
 		for kind, n := range shares {

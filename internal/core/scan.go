@@ -103,7 +103,7 @@ func (e *Env) Catalog() *Catalog {
 	c.Spotlight = err == nil && len(strings.TrimSpace(string(out))) > 0
 	// Spotlight leaves out folders it was told to, or has not got to yet, so
 	// look ourselves too, and remember what measuring the disk came across.
-	more := e.seenApps()
+	more := append(e.seenApps(), e.runningApps()...)
 	if e.FullDiskAccess() {
 		more = append(more, e.homeApps()...)
 	}

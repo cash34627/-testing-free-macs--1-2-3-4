@@ -115,6 +115,47 @@ var shellFiles = regexpSet(`.netrc .npmrc .yarnrc .password-store .vim .vimrc .v
 	.zshenv .zlogin .zlogout .zcompdump .bash_history .bash_sessions .bash_logout .python_history .node_repl_history .wget-hsts .gitignore .gitignore_global
 	.editorconfig .dotfiles .swiftpm .sqlite_history .psql_history .mysql_history .irb_history .rediscli_history .curlrc .wgetrc .1password .terminfo`)
 
+// libraryTools are folders that software puts right into the Library, next to
+// those of macOS. Only known ones count, because macOS adds new ones itself.
+var libraryTools = regexpSet("android arduino15 pnpm python r unity haxelib jupyter flutter texlive texshop mathematica wolframresearch matlab supercollider racket godot epicgames unrealengine rider jetbrains ollama processing")
+
+// macFolders are names that parts of macOS use for their files. Most are
+// found on the Mac itself by macNames; these are for when one was renamed.
+var macFolders = regexpSet(`addressbook airdrop animoji appplaceholdersyncd appstore assistantd automator biome calendars callhistorydb callhistorytransactions
+	cloudkit contextstoreagent controlcenter coreparsec coresimulator defaultstore developer differentialprivacy diskimages duetexpertd extensionkit
+	facetime familycircle familycircled fileprovider findmylocateagent freeform gamekit geoservices groupcontainers home homeenergyd icdd identityservicesd
+	ilifemediabrowser instruments intelligenceplatform iphonesimulator journal keychains knowledge knowledgeconstruction livefsd locationaccessstored mail
+	maps mds messages mobiledocuments mobilesync music musiclibrary networkserviceproxy news notes notificationcenter passkit passwords photos podcasts
+	preview privatecloudcomputed quicklook reminders replicatord safari screensaver screensharing screentimeagent sesstorage shortcuts siri siritts spotlight
+	stickers stickersd stocks summaryevents syncdefaultsd syncservices terminal textedit tipsd translation translationd transparencyd trustedpeershelper tv
+	ubiquity btserver proapps scripteditor videosubscriptionsd wallpaper wallpaperagent weather xcode`)
+
+// macNames are the names of the programs and frameworks of this macOS.
+// A folder called after one of them is its own, whoever else might use it.
+func (e *Env) macNames() map[string]bool {
+	out := map[string]bool{}
+	for name := range macFolders {
+		out[name] = true
+	}
+	for _, d := range []string{"/System/Library/CoreServices", "/System/Library/CoreServices/Applications", "/System/Library/Frameworks", "/System/Library/PrivateFrameworks",
+		"/System/Library/LaunchAgents", "/System/Library/LaunchDaemons", "/System/Library/ExtensionKit/Extensions", "/System/Library/PreferencePanes",
+		"/System/iOSSupport/System/Library/Frameworks", "/System/iOSSupport/System/Library/PrivateFrameworks", "/System/Applications", "/System/Applications/Utilities",
+		"/usr/libexec", "/usr/sbin"} {
+		entries, _ := e.ReadDir(e.P(d))
+		for _, en := range entries {
+			name := strings.TrimPrefix(en.Name(), "com.apple.")
+			switch ext := filepath.Ext(name); ext {
+			case ".app", ".framework", ".plist", ".bundle", ".appex", ".prefPane", ".xpc":
+				name = strings.TrimSuffix(name, ext)
+			}
+			if f := fold(name); len(f) > 1 {
+				out[f] = true
+			}
+		}
+	}
+	return out
+}
+
 func regexpSet(words string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.Fields(words) {
@@ -127,7 +168,7 @@ func regexpSet(words string) map[string]bool {
 // scans of the apps, and leaves out everything those claim. gone are apps in
 // the Trash, which still tell what their files are called.
 func (e *Env) Loose(c *Catalog, known map[string]*Footprint, gone []*App, size func(string) int64) []*Loose {
-	w := claims(c, known)
+	w, mac := claims(c, known), e.macNames()
 	type candidate struct {
 		path, name, ident string
 		cat               Category
@@ -147,6 +188,9 @@ func (e *Env) Loose(c *Catalog, known map[string]*Footprint, gone []*App, size f
 		isID := reverseDNS.MatchString(ident)
 		if untouchable[strings.ToLower(name)] || strings.HasPrefix(ident, "com.apple.") || ofMac(ident) || sharedComponent(ident) || w.owned(path) ||
 			(hidden && shellFiles[strings.ToLower(name)]) || (l.launchd && !e.idleJob(path)) || e.Allowed(path, nil) != nil {
+			return
+		}
+		if !isID && !hidden && mac[fold(name)] {
 			return
 		}
 		c := candidate{path: path, name: strings.TrimPrefix(name, "."), cat: l.cat}
@@ -185,6 +229,12 @@ func (e *Env) Loose(c *Catalog, known map[string]*Footprint, gone []*App, size f
 			}
 		}
 	}
+	library, _ := e.ReadDir(e.Lib())
+	for _, en := range library {
+		if p := filepath.Join(e.Lib(), en.Name()); libraryTools[fold(en.Name())] && !w.above[p] {
+			consider(location{dir: e.Lib(), cat: CatData, names: true}, p, en.Name(), false)
+		}
+	}
 	for i, d := range e.dotDirs() {
 		entries, _ := e.ReadDir(d)
 		for _, en := range entries {
@@ -215,7 +265,7 @@ func (e *Env) Loose(c *Catalog, known map[string]*Footprint, gone []*App, size f
 		if x.ident != "" {
 			name = callName(x.ident)
 		}
-		if name == "" {
+		if len(fold(name)) < 2 { // .m2 is not version 2 of anything
 			name = x.name
 		}
 		if name != "" && strings.ToLower(name) == name {
@@ -291,6 +341,9 @@ func doubt(c *Catalog, w whose, l *Loose) string {
 	for _, a := range append(append([]*App{}, c.Apps...), c.Others...) {
 		if l.holds(a.Path) {
 			continue // a part of the same software
+		}
+		if first, _, more := strings.Cut(a.Name, " "); more && distinctive(l.Key) && fold(first) == l.Key {
+			return a.Name // Android Studio works with the Android folder
 		}
 		for _, mine := range l.IDs {
 			for _, id := range a.ids() {

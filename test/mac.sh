@@ -61,7 +61,7 @@ says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read 
 check "its own page has the same, $says" near "$says" "$(row Claude | awk '{print $1, $2}' | number)" 0.03
 sed -n '/^Without an app/,$p' "$OUT/sizes.txt" > "$OUT/loose.txt"; cat "$OUT/loose.txt"
 check "Winepress counts as one thing" grep -qE '^ *1\.8 GB  Winepress$' "$OUT/loose.txt"
-check "an app in a folder of its own is found, with its data" bash -c 'tr "\r" "\n" < "$0" | grep -qE "(21|22)[0-9] MB  Cellar Door +app"' "$OUT/sizes.txt"
+check "an app in a folder of its own is found, with its data" bash -c 'tr "\r" "\n" < "$0" | grep -qE "(21|22)[0-9]([.][0-9])? MB  Cellar Door +app"' "$OUT/sizes.txt"
 check "nothing of macOS counts as software without an app" bash -c '! grep -iE "apple|xtirpate" "$0"' "$OUT/loose.txt"
 "$X" leftovers > "$OUT/leftovers.txt" 2>&1; cat "$OUT/leftovers.txt"
 check "nothing of macOS or Extirpate counts as left over" bash -c '! grep -E "com\.apple|org\.cups|xtirpate" "$0"' "$OUT/leftovers.txt"
@@ -88,7 +88,7 @@ mouse() { limit 10 cliclick "$1:$((${x:-0} + $2)),$((${y:-30} + $3))" >> "$OUT/w
 click() { mouse c "$@"; }
 press() { limit 10 cliclick "$@" >> "$OUT/window.txt" 2>&1; }
 # With only Winepress left on the map, a right-click on it uninstalls all of it.
-click 1000 65 1; press t:winepress; sleep 2; mouse rc 700 480 2; picture 3-menu
+click 830 65 1; press t:winepress; sleep 2; mouse rc 700 480 2; picture 3-menu
 click 770 528 12; picture 4-ask; press kp:return; sleep 25; picture 5-gone
 check "right-click uninstalls all of Winepress" test ! -e "$L/Application Support/Winepress" -a ! -e "$L/Caches/local.winepress" -a ! -e "$L/WebKit/local.winepress" -a ! -e "$L/Preferences/local.winepress.plist"
 check "it is in the Trash" test -d "$HOME/.Trash/Winepress/games/Shooter"

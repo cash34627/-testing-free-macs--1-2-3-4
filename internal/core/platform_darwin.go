@@ -51,6 +51,24 @@ func PoliteQuit(pid int) error {
 	return nil
 }
 
+// programOf returns the file that a process runs.
+func programOf(pid int) string {
+	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_GLOBAL|purego.RTLD_LAZY)
+	if err != nil {
+		return ""
+	}
+	call, err := purego.Dlsym(lib, "proc_pidpath")
+	if err != nil {
+		return ""
+	}
+	buf := make([]byte, 4096) // the most it accepts
+	n, _, _ := purego.SyscallN(call, uintptr(pid), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if int32(n) <= 0 || int(n) > len(buf) {
+		return ""
+	}
+	return string(buf[:n])
+}
+
 // NativeIcon has macOS draw an app's icon and returns it as PNG.
 func NativeIcon(path string) ([]byte, error) {
 	if _, err := framework("AppKit"); err != nil {

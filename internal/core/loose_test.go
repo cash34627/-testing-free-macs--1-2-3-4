@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -220,5 +222,115 @@ func TestEverythingAddsUp(t *testing.T) {
 	}
 	if in, _ = w.Open(m.Home + "/Downloads"); len(in.Trail) != 2 || in.Entries[0].Owner == nil || in.Entries[0].Owner.Name != "Portable" {
 		t.Errorf("%+v", in)
+	}
+}
+
+// A game in Winepress' data runs under a Windows name, and there is no app to
+// ask. An app that is open is found wherever it lies.
+func TestWhatRunsFromItsFiles(t *testing.T) {
+	m := newMac(t)
+	all := m.winepress()
+	m.Program = func(pid int) string { return map[int]string{7: all[0] + "/engine/wine"}[pid] }
+	m.ps = "7 C:\\games\\shooter.exe\n8 kernel_task\n"
+	c, l := m.loose("Winepress")
+	r, err := m.ScanLoose(context.Background(), c, l, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := m.Busy(r); !strings.Contains(b, "wine") {
+		t.Errorf("not told about the game: %q", b)
+	}
+	var chosen []Finding
+	for _, f := range r.Findings {
+		if f.Selected {
+			chosen = append(chosen, f)
+		}
+	}
+	if _, err := m.Remove(Request{Name: l.Name, Profile: r.Profile, Findings: chosen}); err != nil || len(m.killed) != 1 || m.killed[0] != 7 || exists(all[0]) {
+		t.Errorf("error %v, stopped %v", err, m.killed)
+	}
+
+	odd := m.Home + "/Stuff/Old/Deep/Winepress.app"
+	if os.MkdirAll(filepath.Dir(odd), 0o755) != nil || os.Rename(m.app("Winepress", "local.winepress"), odd) != nil {
+		t.Fatal("could not put it there")
+	}
+	safari := m.Lib("Safari")
+	os.MkdirAll(safari, 0o755)
+	m.refuse(safari, m.Lib("Application Support/com.apple.TCC")) // without Full Disk Access nobody looks there
+	m.ps = ""
+	if m.Catalog().Installed("local.winepress") != nil || slices.ContainsFunc(m.Catalog().All(), func(a *App) bool { return a.Path == odd }) {
+		t.Fatal("found without being open, so this proves nothing")
+	}
+	m.ps = "9 " + odd + "/Contents/MacOS/Winepress\n"
+	found := slices.ContainsFunc(m.Catalog().Apps, func(a *App) bool { return a.Path == odd && a.Running })
+	if !found {
+		t.Error("an open app was not found")
+	}
+}
+
+// Parts of macOS keep files under plain names of their own. Those must never
+// be offered as software, whether the name is known or only on the Mac.
+func TestPartsOfMacOSAreNotSoftware(t *testing.T) {
+	m := newMac(t)
+	for _, p := range []string{"/System/Library/PrivateFrameworks/Gleamkit.framework/x", "/usr/libexec/gleamsyncd", "/System/Library/LaunchAgents/com.apple.gleamagent.plist"} {
+		m.write(m.P(p), "x")
+	}
+	for _, n := range strings.Fields("Gleamkit gleamsyncd GleamAgent replicatord familycircled ContextStoreAgent livefsd default.store iLifeMediaBrowser GameKit Music CoreParsec TrustedPeersHelper") {
+		m.write(m.Lib("Application Support", n, "x"), "x")
+		m.write(m.Lib("Caches", n, "x"), "x")
+	}
+	m.write(m.Lib("Application Support/Gleam/x"), "x")
+	m.write(m.Home+"/.m2/repository/x", "x")
+	c := m.Catalog()
+	var names []string
+	for _, l := range m.Loose(c, m.known(c), nil, func(string) int64 { return 0 }) {
+		names = append(names, l.Name)
+	}
+	if slices.Sort(names); !slices.Equal(names, []string{"Gleam", "M2"}) {
+		t.Errorf("listed %v", names)
+	}
+}
+
+// What belongs to nothing is listed folder by folder, and never twice.
+func TestLargeFoldersGetTheirOwnLine(t *testing.T) {
+	m := newMac(t)
+	m.app("Relay", "com.acme.relay")
+	m.app("Android Studio", "com.google.android.studio")
+	big := func(p string, mb int) { m.write(p, strings.Repeat("x", mb<<20)) }
+	big(m.Lib("Android/sdk/x"), 60)
+	big(m.P("/Library/Developer/CommandLineTools/x"), 61)
+	big(m.P("/opt/homebrew/Cellar/x"), 52)
+	big(m.P("/opt/tools/x"), 53)
+	big(m.Lib("Unheard/x"), 54)
+	big(m.Lib("Smaller/x"), 3)
+	d, err := m.Measure(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.Catalog()
+	known := m.known(c)
+	w := &World{Env: m.Env, Catalog: c, Known: known, Loose: m.Loose(c, known, nil, d.Size), Map: d}
+	w.Volume = d.Complete(Volume{OS: "macOS", Free: 100 << 20, System: 50 << 20, Total: d.Root.Size + 150<<20})
+	w.Index()
+	f, got, sum := w.All(), map[string]string{}, int64(0)
+	for _, en := range f.Entries {
+		got[en.Name] = en.Kind
+		sum += en.Size
+	}
+	for _, name := range []string{"CommandLineTools", "Homebrew", "tools", "Unheard", "Everything else"} {
+		if got[name] != ThingRest {
+			t.Errorf("%s is %q in %v", name, got[name], got)
+		}
+	}
+	if used := w.Volume.Total - w.Volume.Free; got["Android"] != ThingLoose || got["Smaller"] != "" || sum != used {
+		t.Errorf("%v make %d of %d", got, sum, used)
+	}
+	for _, l := range w.Loose {
+		if l.Name == "Android" && l.Doubt != "Android Studio" {
+			t.Errorf("nobody says that Android Studio may use it: %q", l.Doubt)
+		}
+	}
+	if m.Allowed(m.Lib("Android"), nil) != nil || m.Allowed(m.Lib("Unheard"), nil) == nil {
+		t.Error("only known folders right in the Library may go")
 	}
 }

@@ -223,6 +223,9 @@ func (e *Env) Allowed(p string, ids []string) error {
 			return nil
 		}
 	}
+	if parent == e.Lib() && libraryTools[fold(base)] {
+		return nil
+	}
 	for _, d := range e.dotDirs() {
 		if parent == d {
 			if d == e.Home && e.isStrayCopy(p) {

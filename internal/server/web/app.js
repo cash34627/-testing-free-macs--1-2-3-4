@@ -493,7 +493,7 @@ function row(e, f, most) {
       : e.kind === 'loose' ? [where(a), count(e.files, 'file or folder', 'files and folders'), a.doubt && `may be used by ${a.doubt}`].filter(Boolean).join(' · ')
         : soft ? [state.sizes[e.path] && split(a), used(a), isIntel(a) && 'Intel', where(a)].filter(Boolean).join(' · ')
           : inApp ? `${CATEGORY[e.kind] ?? 'Other files'} · ${tilde(e.path)}`
-            : o && !owned ? `Belongs to ${o.name}` : e.why && !e.open && !owned ? sentence(e.why) : count(e.files, 'file');
+            : o && !owned ? `Belongs to ${o.name}` : e.kind === 'rest' && isReal(e.path) && e.name !== 'Everything else' ? tilde(e.path) : e.why && !e.open && !owned ? sentence(e.why) : count(e.files, 'file');
   const box = f.path === 'all:' && mine && h('input', { type: 'checkbox', 'aria-label': 'Select ' + e.name, checked: state.picked.has(e.path), onchange: () => { box.checked ? state.picked.add(e.path) : state.picked.delete(e.path); setFloat(); } });
   const el = h('div.cell.app', { 'data-path': e.path, 'data-kind': e.kind }, f.path === 'all:' && (box || h('span.nobox')), h(open ? 'button.open' : 'div.open', { onclick: open || null, 'aria-label': open ? 'Open ' + nameOf(e) : null },
     pic, h('span.name', {}, h('b', {}, nameOf(e)), h('p', { title: inApp ? tilde(e.path) : null }, about)), h('span.meter', { 'aria-hidden': 'true' }, part, rest), h('b.num', {}, e.known ? bytes(e.size) : '–')),
@@ -629,7 +629,7 @@ async function uninstall(o) {
   const sum = h('p.total.num'), update = () => { const n = [...sure, ...(extra?.box?.checked ? maybe : [])]; sum.replaceChildren(bytes(total(n)) + ' ', h('small.soft', {}, `in ${count(n.length, 'item')}, all to the Trash`)); red.disabled = !n.length; };
   if (extra) extra.box.onchange = update;
   body.replaceChildren(sum, h('div.parts', {}, big.slice(0, 4).map((f) => h('div.cell', {}, h('div.path', {}, f.display), h('span.num.soft', {}, bytes(f.size)))), big.length > 4 && h('div.cell', {}, h('div.soft', {}, `and ${big.length - 4} more`), h('span.num.soft', {}, bytes(total(big.slice(4)))))),
-    ...[a.running && `${a.name} is open and will be closed first.`, sure.some((f) => f.note?.startsWith('Contains documents')) && 'This includes documents kept inside the app. Copy out anything you want first.', ...(s.warnings ?? []),
+    ...[a.running && `${a.name} is open and will be closed first.`, s.busy, sure.some((f) => f.note?.startsWith('Contains documents')) && 'This includes documents kept inside the app. Copy out anything you want first.', ...(s.warnings ?? []),
       s.hidden?.length > 0 && 'macOS hid some folders, so there may be more. Turn on Full Disk Access in Settings to find it.'].filter(Boolean).map((t) => h('p.soft', {}, t)),
     extra?.el ?? '', maybe.length > 1 ? h('p.fine', {}, maybe.slice(0, 5).map((f) => f.display).join(', ') + (maybe.length > 5 ? '…' : '')) : '', passwords?.el ?? '');
   update();
@@ -789,6 +789,7 @@ async function confirmRemoval(s, picked, keepsApp) {
       : keepsApp ? `${s.name} itself stays. ${n} it created will be moved to the Trash, so it starts like new.`
         : whole ? `${n} will be moved to the Trash.` : `${n} will be moved there.`,
     whole && s.app.running && `${s.name} is open and will be closed first.`,
+    s.busy,
     documents && 'This includes documents kept inside the app. Copy out anything you want first.',
     passwords?.el,
   ], [['Cancel', null], [gone ? 'Delete' : 'Move to Trash', true, 'red']]);
@@ -1069,7 +1070,7 @@ function treemap(map, f, from, before) {
     for (const [e, l, u, w, t] of squares(items, W + GAP, H + GAP)) {
       const wide = w - GAP, high = t - GAP;
       if (wide < 2 || high < 2) continue;
-      const named = wide > 58 && high > 24, tall = high > 44, name = nameOf(e);
+      const named = wide > 48 && high > 24, tall = high > 44, name = nameOf(e);
       const tile = place(h((e.open ? 'button' : 'div') + '.tile.d-' + e.kind, { 'data-path': e.path, 'aria-label': `${name}, ${bytes(e.size)}`, onclick: e.open && (() => openPlace(target(e), tile)) }), l, u, wide, high);
       if (e.path) tile.entry = e;
       tile.tip = [`${name}: ${bytes(e.size)}`, e.owner && !f.owner && `Belongs to ${e.owner.name}`, e.path && 'Right-click for more'].filter(Boolean).join('\n');
