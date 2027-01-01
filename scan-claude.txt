@@ -1,0 +1,14 @@
+[x]    1.2 GB  /Applications/Claude.app
+               The app itself
+[x]    2.1 GB  ~/Library/Application Support/Claude
+               Has exactly the app's name
+[ ]      8 KB  /Library/Preferences/Logging
+               The app's own code mentions this folder. It may belong to another app that this one works with
+[x]  437.8 MB  ~/Library/Caches/Homebrew/downloads/43ed30063e74d5201d878b99646c4ca0f24b16efde81b5134d528f2a7809f799--Claude.zip
+               The installer that Homebrew downloaded for the app
+[x]      0 KB  ~/Library/Caches/Homebrew/Cask/claude--19.9903.1,f254c3e77c997354f53c20415f7be138de1bcb8e.zip
+               The installer that Homebrew downloaded for the app
+[ ]    196 KB  ~/Library/Logs/CoreSimulator
+               The app's own code mentions this folder. It may belong to another app that this one works with
+[x]     12 KB  /usr/local/Caskroom/claude
+               Homebrew's record of installing the app

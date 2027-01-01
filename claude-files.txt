@@ -1,0 +1,3 @@
+/Users/runner/Library/Application Support/Claude
+/Users/runner/Library/Caches/Homebrew/Cask/claude--19.9903.1,f254c3e77c997354f53c20415f7be138de1bcb8e.zip
+/Users/runner/Library/Caches/Homebrew/downloads/43ed30063e74d5201d878b99646c4ca0f24b16efde81b5134d528f2a7809f799--Claude.zip

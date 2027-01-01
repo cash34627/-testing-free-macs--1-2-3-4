@@ -1,0 +1,14 @@
+ 241.3 GB  macOS 15.8.3 used of 348.6 GB
+  96.6 GB  macOS 15.8.3
+  49.9 GB  Applications
+  42.4 GB  Library
+  36.7 GB  runner
+  10.9 GB  usr
+   2.4 GB  System data
+   1.6 GB  private
+ 717.2 MB  opt
+   4.3 MB  bin
+   2.1 MB  sbin
+     0 KB  smaller things
+   1.1 GB  cleared when needed
+ 106.2 GB  free
