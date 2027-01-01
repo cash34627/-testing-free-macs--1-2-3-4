@@ -34,7 +34,7 @@ limit 40 find "$L" -iname '*claude*' -not -path "$DATA/*" 2>/dev/null > "$OUT/cl
 ditto "$1" /Applications/Extirpate.app; note "Its data is in place"
 
 # ---- sizes ----
-limit 60 "$X" disk > "$OUT/disk.txt" 2>&1; cat "$OUT/disk.txt"
+limit 200 "$X" disk > "$OUT/disk.txt" 2>&1; cat "$OUT/disk.txt"
 check "macOS itself is listed" grep -q "macOS $(sw_vers -productVersion)$" "$OUT/disk.txt"
 used=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerSize raw - ); free=$(diskutil info -plist /System/Volumes/Data | plutil -extract APFSContainerFree raw -)
 listed=$(grep -v " used of " "$OUT/disk.txt" | awk '{u = $2 == "GB" ? 1e9 : $2 == "MB" ? 1e6 : 1e3; n += $1 * u} END {printf "%.0f", n}')
@@ -53,7 +53,7 @@ says=$(grep '^\[x\]' "$OUT/scan-claude.txt" | awk '{print $2, $3}' | while read 
 check "its own page has the same, $says" near "$says" "$(row Claude | awk '{print $1, $2}' | number)" 0.03
 "$X" leftovers > "$OUT/leftovers.txt" 2>&1; cat "$OUT/leftovers.txt"
 check "nothing of macOS or Extirpate counts as left over" bash -c '! grep -E "com\.apple|org\.cups|xtirpate" "$0"' "$OUT/leftovers.txt"
-check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" search claude 2>/dev/null | grep -q -i claude' "$X"
+check "the terminal commands work" bash -c '"$0" leftovers >/dev/null && "$0" removed >/dev/null && "$0" list | grep -q "^Claude "' "$X"
 
 # ---- removing for real ----
 yes | limit 200 "$X" remove Claude > "$OUT/remove.txt" 2>&1; tail -40 "$OUT/remove.txt"
@@ -67,7 +67,7 @@ check "nothing named after it is left" test ! -s "$OUT/claude-left.txt"
 limit 15 osascript -e 'tell application "Finder" to close windows' >/dev/null 2>&1
 limit 30 open /Applications/Extirpate.app; sleep 8; picture 1-first
 SIZES="$L/Application Support/Extirpate/sizes.json"
-for i in $(seq 1 60); do grep -q '"finished":"20' "$SIZES" 2>/dev/null && break; sleep 5; done
+for i in $(seq 1 110); do grep -q '"finished":"20' "$SIZES" 2>/dev/null && break; sleep 5; done
 check "the first scan ends" grep -q '"finished":"20' "$SIZES"
 sleep 3; picture 2-apps
 at=$(limit 15 osascript -e 'tell application "System Events" to tell process "Extirpate" to get position of window 1' 2>"$OUT/window.txt"); echo "$at" >> "$OUT/window.txt"

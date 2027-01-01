@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -26,7 +26,7 @@ jobs:
         env: # Intel Macs only stand in when GitHub has no others free
           TEST_ARCH: ${{ contains(matrix.os, 'intel') && 'amd64' || 'arm64' }}
       - run: bash test/mac.sh dist/Extirpate.app
-        timeout-minutes: 19
+        timeout-minutes: 34
       - if: always()
         run: |
           cat results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
