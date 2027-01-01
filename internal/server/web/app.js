@@ -867,6 +867,9 @@ const FOLDER = 'M2.5 5.5h5l1.6 2h8.4v8.5h-15z', FILE = 'M5 2.5h6.5L15 6v11.5H5zM
 // placeName is what the crumbs and the map call a folder.
 const placeName = (p) => (!p ? '' : p === state.disk.root ? 'Startup disk' : p === state.disk.home ? 'Home' : p.endsWith('/.Trash') ? 'Trash' : p.startsWith('kind:') ? KIND[p.slice(5)] : p === 'macos:' ? state.disk.os || 'macOS' : p.slice(p.lastIndexOf('/') + 1));
 
+// Only what can't be opened either is marked with a lock.
+const locked = (e) => e.why && (!e.open || e.kind === 'system');
+const STANDARD = /choose something inside/;
 const nameOf = (e) => (e.path?.startsWith('/') && ['Home', 'Trash'].includes(placeName(e.path)) ? placeName(e.path) : e.name);
 
 let latest = 0;
@@ -894,13 +897,13 @@ async function browse(slot, path, from) {
   const row = (e) => {
     const owner = e.owner && state.apps?.find((x) => x.path === e.owner.path), mineToo = owner && !owner.system && !owner.nested, real = e.path.startsWith('/');
     const pic = e.kind === 'system' && !real ? apple() : owner && (e.app || e.why) ? icon(owner) : e.app ? icon({ path: e.path, name: e.name }) : h('span.icon.sheet.d-' + e.kind, { 'aria-hidden': 'true' }, glyph(e.open ? FOLDER : FILE));
-    const about = e.app && mineToo ? count(e.files, 'file') : owner && e.path !== owner.path ? `Belongs to ${owner.name}` : e.why ? sentence(e.why) : count(e.files, 'file');
+    const about = e.app && mineToo ? count(e.files, 'file') : owner && e.path !== owner.path ? `Belongs to ${owner.name}` : e.why && !(e.open && (STANDARD.test(e.why) || nameOf(e) === 'Trash')) ? sentence(e.why) : count(e.files, 'file');
     const part = h('i.d-' + e.kind), what = h('p', {}, about);
     part.style.width = Math.max(1, 100 * e.size / f.size) + '%';
     return h('div.cell.item', {}, pic, h('div', {}, e.open ? h('button.text.path', { onclick: () => openPlace(e.path) }, nameOf(e)) : h('div.path', {}, nameOf(e)), what),
       real && reveal(e.path), h('span.meter', { 'aria-hidden': 'true' }, part), h('b.num', {}, bytes(e.size)),
       h('span.act', {}, mineToo && (e.app || e.why) ? h('button.btn', { 'aria-label': `Uninstall ${owner.name}`, onclick: () => openApp(owner) }, 'Uninstall…')
-        : e.why ? lock(sentence(e.why)) : h('button.btn', { 'aria-label': 'Remove ' + e.name, onclick: () => remove(e) }, 'Remove…')));
+        : locked(e) ? lock(sentence(e.why)) : e.why ? h('button.round', { 'aria-label': 'Open ' + nameOf(e), onclick: () => openPlace(e.path) }, glyph('M8 4.5l5.5 5.5L8 15.5')) : h('button.btn', { 'aria-label': 'Remove ' + e.name, onclick: () => remove(e) }, 'Remove…')));
   };
   const list = h('div.card'), FEW = 12;
   const fill = (n) => list.replaceChildren(...f.entries.slice(0, n).map(row),
@@ -969,7 +972,7 @@ function treemap(map, f, from, before) {
       const tile = place(h((e.open ? 'button' : 'div') + '.tile.d-' + e.kind, { 'data-path': e.path, 'aria-label': `${name}, ${bytes(e.size)}`, onclick: e.open && (() => openPlace(e.path, tile)) }), l, u, wide, high);
       tile.tip = [`${name}: ${bytes(e.size)}`, e.owner && !e.app && `Belongs to ${e.owner.name}`].filter(Boolean).join('\n');
       const inner = named && e.kids?.length > 0 && wide > 90 && high > 76;
-      if (named) tile.append(h('span.label' + (inner || !tall ? '.line' : ''), {}, h('b', {}, name), h('span.num', {}, bytes(e.size)), e.why && !e.owner && wide > 150 && lock('Can’t be removed')));
+      if (named) tile.append(h('span.label' + (inner || !tall ? '.line' : ''), {}, h('b', {}, name), h('span.num', {}, bytes(e.size)), locked(e) && !e.owner && wide > 150 && lock('Can’t be removed')));
       if (inner) {
         const kids = [...e.kids], rest = e.size - kids.reduce((n, k) => n + k.size, 0), iw = wide - 10, ih = high - HEAD - 5;
         if (rest > 0) kids.push({ size: rest, kind: e.kind, rest: true });
